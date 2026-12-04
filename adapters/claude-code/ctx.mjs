@@ -29125,7 +29125,7 @@ var init_propose = __esm({
 import { readFileSync as readFileSync18 } from "node:fs";
 import { join as join20 } from "node:path";
 function ctxVersion2() {
-  if (true) return "0.10.0";
+  if (true) return "0.10.1";
   try {
     return JSON.parse(readFileSync18(join20(packageRoot(), "package.json"), "utf8")).version ?? "unknown";
   } catch {

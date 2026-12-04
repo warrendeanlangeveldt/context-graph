@@ -2,6 +2,14 @@
 
 What changed in each release of Context Graph, newest first. Versions follow the plugin manifests and the npm package `@warren-dean/context-graph`. Each release is also on [GitHub Releases](https://github.com/warrendeanlangeveldt/context-graph/releases).
 
+## 0.10.1 (2026-12-04)
+
+Context Graph's MCP server starts on Windows, and every skill loads under a strict YAML parser.
+
+- Both plugins now start the MCP server with `node` and the bundled `ctx.mjs` directly. Before, they ran `scripts/ctx-mcp`, a `sh` script, which Windows can't run without a `sh` on its PATH, so the server never connected there. The script stays, for registrations made before this release.
+- `ctx install codex` registers the server the same way, and replaces the entry it wrote before for the script. An entry you wrote yourself is left alone.
+- The `init` skill's description held a `: `, which a strict YAML parser reads as a nested mapping, so the skill didn't load there. Every skill's frontmatter is now checked by a strict parser in the tests.
+
 ## 0.10.0 (2026-10-25)
 
 Context Graph costs far less to run: it refreshes when something changes, does background work once per checkout, and spends no model tokens unless you switch that on.
