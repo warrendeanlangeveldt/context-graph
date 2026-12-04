@@ -1,4 +1,6 @@
 #!/bin/sh
 # Context Graph MCP server (stdio) for Codex.
+# The plugin and `ctx install` start the server with node directly; this stays for registrations
+# made before, which name this script.
 DIR="$(cd "$(dirname "$0")" && pwd)"
 exec node "$DIR/../ctx.mjs" mcp --agent codex

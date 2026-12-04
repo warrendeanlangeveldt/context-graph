@@ -6754,7 +6754,7 @@ function installCodexUser(home = homedir3()) {
   const codexDir = join17(home, ".codex");
   mkdirSync6(codexDir, { recursive: true });
   const hookScript = join17(pluginRoot(), "adapters", "codex", "scripts", "ctx-hook");
-  const mcpScript = join17(pluginRoot(), "adapters", "codex", "scripts", "ctx-mcp");
+  const mcpCli = join17(pluginRoot(), "adapters", "codex", "ctx.mjs");
   const hooksFile = join17(codexDir, "hooks.json");
   const ours = JSON.parse(readFileSync16(join17(pluginRoot(), "adapters", "codex", "hooks", "hooks.json"), "utf8"));
   const rewritten = JSON.parse(JSON.stringify(ours).replaceAll("${PLUGIN_ROOT}/scripts/ctx-hook", hookScript));
@@ -6777,10 +6777,16 @@ function installCodexUser(home = homedir3()) {
   const configFile = join17(codexDir, "config.toml");
   const block = `
 [mcp_servers.ctx]
-command = "${mcpScript}"
+command = "node"
+args = ${JSON.stringify([mcpCli, "mcp", "--agent", "codex"])}
 `;
   let cfg = existsSync15(configFile) ? readFileSync16(configFile, "utf8") : "";
-  if (!/^\[mcp_servers\.ctx\]/m.test(cfg)) {
+  const earlier = /^\[mcp_servers\.ctx\]\ncommand = "[^"\n]*scripts[\\/]ctx-mcp"\n/m;
+  if (earlier.test(cfg)) {
+    cfg = cfg.replace(earlier, block.slice(1));
+    writeFileSync5(configFile, cfg, "utf8");
+    changed.push(configFile);
+  } else if (!/^\[mcp_servers\.ctx\]/m.test(cfg)) {
     cfg = cfg.replace(/\s*$/, "\n") + block;
     writeFileSync5(configFile, cfg, "utf8");
     changed.push(configFile);
@@ -6812,7 +6818,7 @@ function installClaudeUser(home = homedir3()) {
   }
   writeFileSync5(settingsFile, JSON.stringify(settings, null, 2) + "\n", "utf8");
   changed.push(settingsFile);
-  notes.push(`MCP server: claude mcp add --scope user ctx -- ${join17(pluginRoot(), "adapters", "claude-code", "scripts", "ctx-mcp")}`);
+  notes.push(`MCP server: claude mcp add --scope user ctx -- node "${join17(pluginRoot(), "adapters", "claude-code", "ctx.mjs")}" mcp --agent claude`);
   return { changed, notes };
 }
 function installGitHooks(root) {
