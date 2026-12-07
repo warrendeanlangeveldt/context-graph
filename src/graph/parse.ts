@@ -173,3 +173,19 @@ export function parseText(text: string, file?: string): GraphRecord[] {
   }
   return out;
 }
+
+/** Every record in `text` that parses; each line that doesn't is handed to `onError` and skipped. */
+export function parseTextSkipping(text: string, file: string | undefined, onError: (e: ParseError) => void): GraphRecord[] {
+  const out: GraphRecord[] = [];
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    try {
+      const r = parseLine(lines[i]!, i + 1, file);
+      if (r) out.push(r);
+    } catch (e) {
+      if (!(e instanceof ParseError)) throw e;
+      onError(e);
+    }
+  }
+  return out;
+}

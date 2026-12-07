@@ -355,12 +355,14 @@ export function register(on) {
         const git = async (...args) => (await $.process.run(['git', ...args], { cwd }).catch(() => null))?.stdout ?? '';
         const commits = await git('log', '-3', '--format=%s%n%b', '--', path);
         const diff = reason === 'backfill' ? '' : (await git('diff', 'HEAD', '--', path)) || (await git('log', '-1', '-p', '--format=', '--', path));
-        const prompt = cardPrompt({ path, text, imports, importers: (around?.importers ?? []).map((i) => i.path), commits, diff });
+        // TOK-2: a decision this file still owes is drafted with its card, from the same diff and commits.
+        const rules = (model.agents ?? []).flatMap((a) => a.decisionsOwed ?? []).find((d) => d.path === path)?.rules ?? [];
+        const prompt = cardPrompt({ path, text, imports, importers: (around?.importers ?? []).map((i) => i.path), commits, diff, rules });
         const reply = await $.model
           .complete({ model: setting('card_writer_model', '') || CARD_MODEL, prompt, maxTokens: 800 })
           .catch((err) => ({ isAnswered: false, reason: String(err?.message ?? err) }));
         if (!reply.isAnswered) return failed(`${reply.reason}${reply.status ? ` ${reply.status}` : ''}`);
-        const read = readCardReply(reply.text);
+        const read = readCardReply(reply.text, rules);
         if (!read) return failed('the reply held no card');
         if (read.skip) {
           declined.add(path);
@@ -374,6 +376,10 @@ export function register(on) {
         }
         cardWriter.error = null;
         writtenAt[path] = await $.clock.now();
+        // An override, or a change it couldn't read, stays owed: the agent is asked after its commit.
+        if (read.decision) {
+          await $.process.run(['node', cli, 'record', '--node', path, '--serves', read.decision.serves, '--text', read.decision.text, '--agent', 'card-writer'], { cwd }).catch(() => null);
+        }
       },
       cardJobsNow: (now) => {
         const writing = setting('card_writer', false);
@@ -381,7 +387,8 @@ export function register(on) {
         const settled = (p) => writtenAt[p] !== undefined && !(editedAt[p] > writtenAt[p]) && now - writtenAt[p] < 10 * SETTLE_MS;
         return cardJobs({
           asked: writing ? asked.filter((p) => !declined.has(p)) : [],
-          owed: writing ? [...new Set((model.agents ?? []).flatMap((a) => a.cardsOwed ?? []))].filter((p) => !declined.has(p)) : [],
+          // TOK-2: a file owing a decision is a card job too: the card and the decision are drafted together.
+          owed: writing ? [...new Set((model.agents ?? []).flatMap((a) => [...(a.cardsOwed ?? []), ...(a.decisionsOwed ?? []).map((d) => d.path)]))].filter((p) => !declined.has(p)) : [],
           changed: writing && model.changed ? [...model.changed.stale, ...model.changed.missing].filter((p) => !declined.has(p)) : [],
           recent: writing && model.recent ? [...model.recent.stale, ...model.recent.missing].filter((p) => !declined.has(p)) : [],
           backfill: setting('backfill', 'off') !== 'off' && !backfillPaused ? (model.backfill?.files ?? []).filter((p) => !declined.has(p)) : [],

@@ -5,13 +5,15 @@ import { changedExports } from '../index/exports.js';
 import { callersOf, type ImportIndex } from '../index/imports.js';
 import type { Envelope, Touch } from '../observe/event.js';
 import { readRepoText } from '../util/paths.js';
-import { carriesContext, dependencyContext } from '../walker/depends.js';
 
 /**
- * Read before edit: the loop's gate. Before an agent edits a file, the file must be understood, either
- * through a fresh card (its context is already written down) or by reading it in full. On a miss, what it
- * imports must be understood the same way; and when the edit changes what the file exports, so must what
- * imports it. Each agent's own reads count for it alone: a subagent has its own context window.
+ * Read before edit: the loop's gate (TOK-1, docs/specs/11-tokens.md). Before an agent edits a file, the
+ * file must be understood: through a fresh card, which with the slice stands in for reading it, or by
+ * reading it in full, or by having edited it already this session (the gate let that edit through). What
+ * the file imports is not required: the rules and decisions it carries arrive in the slice's "from what it
+ * imports" lines, which is the context the edit has to keep. When the edit changes what the file exports,
+ * what imports it must be understood the same way. Each agent's own reads count for it alone: a subagent
+ * has its own context window.
  */
 
 export interface Requirement {
@@ -29,9 +31,11 @@ export interface EditCheck {
   depCards: string[];
   /** Importers beyond the cap that were not required. */
   uncheckedImporters: number;
+  /** The fresh card stood in for a full read this agent hadn't made: a read saved (TOK-5). */
+  byCard?: boolean;
 }
 
-/** Paths this agent holds in context: read in full, or written whole, since its last compaction. */
+/** Paths this agent holds in context since its last compaction: read in full, written whole, or edited (past the gate). */
 export function heldInFull(events: Envelope[], agent: string | undefined): Set<string> {
   let lastCompact = -1;
   if (!agent) events.forEach((e, i) => { if (e.t === 'compact') lastCompact = i; });
@@ -44,7 +48,7 @@ export function heldInFull(events: Envelope[], agent: string | undefined): Set<s
     const t = e.p as Touch;
     if ((t.agent ?? undefined) !== agent) return;
     if (t.toolUseId && failed.has(t.toolUseId)) return;
-    const whole = t.mode === 'full' || t.mode === 'write' || (t.mode === 'range' && t.range?.[0] === 1 && t.range?.[1] === -1);
+    const whole = t.mode === 'full' || t.mode === 'write' || t.mode === 'edit' || (t.mode === 'range' && t.range?.[0] === 1 && t.range?.[1] === -1);
     if (whole) held.add(t.path);
   });
   return held;
@@ -73,6 +77,7 @@ export function checkEdit(opts: {
     held.has(p) ? 'held' : cardState(graph, root, p).fresh ? 'card' : undefined;
 
   const hit = state.fresh;
+  if (hit && !held.has(path)) out.byCard = true;
   if (!hit && !held.has(path)) {
     out.missing.push({ path, rule: 'read-before-edit', why: state.card ? 'its card is stale: the file changed since it was written, so read it in full' : 'it has no card yet, so read it in full' });
   }
@@ -80,14 +85,6 @@ export function checkEdit(opts: {
   const index = opts.index;
   if (!index) return out;
   const deps: { path: string; why: string }[] = [];
-  // On a miss, everything it imports. On a hit, the card stands in for the file, but not for an import that
-  // carries context the card cannot vouch for: that import's own decisions, or rules this file does not see.
-  const imports = index.imports[path] ?? [];
-  const carried = hit ? dependencyContext(graph, path, imports) : undefined;
-  for (const imp of imports) {
-    if (!hit) deps.push({ path: imp, why: `imported by ${path}` });
-    else if (carried && carriesContext(carried, imp)) deps.push({ path: imp, why: `imported by ${path}, and it carries decisions or rules this file's card does not` });
-  }
   const changed = opts.after !== undefined ? changedExports(before, opts.after) : [];
   if (changed.length) {
     const importers = callersOf(index, path).filter((p) => !exemptFromCards(p, config.cardsExclude));

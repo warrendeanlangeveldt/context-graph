@@ -6,6 +6,7 @@ import { checkEdit, heldInFull } from '../enforce/read-before-edit.js';
 import { GRAPH_FILE, PROPOSALS_FILE } from '../graph/graph.js';
 import type { KRecord } from '../graph/records.js';
 import { retire } from '../hygiene/hygiene.js';
+import { Recorder } from '../record/recorder.js';
 import { loadOrBuildImportIndex } from '../index/imports.js';
 import { violationsFor } from '../init/conformance.js';
 import type { Envelope, Touch } from '../observe/event.js';
@@ -54,6 +55,8 @@ interface AgentCoverage {
   searched: string[];
   edited: { path: string; understood: boolean; missing: string[] }[];
   cardsOwed: string[];
+  /** TOK-2: edited files that carry rules with no decision yet, each with its rules: what the card writer drafts. */
+  decisionsOwed: { path: string; rules: { id: string; mode: string; text: string }[] }[];
 }
 
 /**
@@ -70,7 +73,7 @@ export function agentCoverage(ctx: RepoContext, session: string): AgentCoverage[
   const byAgent = new Map<string, AgentCoverage>();
   const of = (agent: string | undefined): AgentCoverage => {
     const key = agent ?? 'main';
-    if (!byAgent.has(key)) byAgent.set(key, { agent: key, agentType: agent ? (types[agent] ?? null) : null, read: [], searched: [], edited: [], cardsOwed: [] });
+    if (!byAgent.has(key)) byAgent.set(key, { agent: key, agentType: agent ? (types[agent] ?? null) : null, read: [], searched: [], edited: [], cardsOwed: [], decisionsOwed: [] });
     return byAgent.get(key)!;
   };
   events.forEach((e, i) => {
@@ -101,6 +104,11 @@ export function agentCoverage(ctx: RepoContext, session: string): AgentCoverage[
     a.cardsOwed = Object.keys(s.data.cardsOwed ?? {}).filter(
       (path) => readRepoText(ctx.root, path) !== undefined && !cardState(g, ctx.root, path).fresh,
     );
+    // Settled as the recorder settles them: a decision recorded on the path since, by anyone.
+    a.decisionsOwed = new Recorder(g, s, ctx.root).pending().map((p) => ({
+      path: p.path,
+      rules: p.constraints.map((id) => g.constraints.get(id)).filter((k): k is KRecord => k !== undefined).map((k) => ({ id: k.id, mode: k.mode, text: k.text })),
+    }));
   }
   return [...byAgent.values()];
 }
@@ -199,7 +207,7 @@ export async function run(args: Args, env: { json: boolean }): Promise<number> {
     const session = str(args.flags.session) ?? latestSession(ctx.root);
     if (!session) { print([], '(no sessions)'); return 0; }
     const list = agentCoverage(ctx, session);
-    print(list, list.map((a) => `${a.agent}${a.agentType ? ` (${a.agentType})` : ''}: read ${a.read.length}, searched ${a.searched.length}, edited ${a.edited.length} (${a.edited.filter((e) => !e.understood).length} without understanding), cards owed ${a.cardsOwed.length}`).join('\n') || `${session}: nothing observed yet`);
+    print(list, list.map((a) => `${a.agent}${a.agentType ? ` (${a.agentType})` : ''}: read ${a.read.length}, searched ${a.searched.length}, edited ${a.edited.length} (${a.edited.filter((e) => !e.understood).length} without understanding), cards owed ${a.cardsOwed.length}, decisions owed ${a.decisionsOwed.length}`).join('\n') || `${session}: nothing observed yet`);
     return 0;
   }
   if (args.cmd === 'proposals') {

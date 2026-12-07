@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -48,8 +48,10 @@ describe('Claude Code hook adapter, end to end on a temporary repository', () =>
     mkdirSync(join(repo, 'api/src/core/orch'), { recursive: true });
     mkdirSync(join(repo, '.ctx'));
     writeFileSync(join(repo, '.ctx/graph.ctx'), GRAPH);
-    // These cases are about slices, histories, cards and decisions; the read-before-edit loop has its own suite.
-    writeFileSync(join(repo, '.ctx/config.toml'), '[enforce]\nread_before_edit = "off"\ndependencies = "off"\ncards = "off"\n');
+    // These cases are about slices, histories, cards and decisions as they are asked for at the turn end
+    // (demand = "block") and the module card (hydrate_on_touch off); the read-before-edit loop and the
+    // background defaults have their own suites.
+    writeFileSync(join(repo, '.ctx/config.toml'), '[record]\ndemand = "block"\n[slice]\nhydrate_on_touch = false\n[enforce]\nread_before_edit = "off"\ndependencies = "off"\ncards = "off"\n');
     writeFileSync(join(repo, '.ctx/decisions.ctx'), 'D d-0001 2026-09-08 w/claude aaaaaaa main api/src/core/orch/bb.ts ->K orch.events applyEvent takes the event, never the workspace, so a replay cannot double-apply\n');
     writeFileSync(join(repo, 'api/boundary.test.ts'), '');
     writeFileSync(join(repo, 'api/src/core/orch/bb.ts'), BB);
@@ -251,7 +253,7 @@ describe('Claude Code hook adapter, end to end on a temporary repository', () =>
   });
 
   it('records shell-driven edits and stays quiet in observe-only mode', async () => {
-    writeFileSync(join(repo, '.ctx/config.toml'), '[slice]\nenabled = false\n[enforce]\nread_before_edit = "off"\ndependencies = "off"\ncards = "off"\n');
+    writeFileSync(join(repo, '.ctx/config.toml'), '[slice]\nenabled = false\nhydrate_on_touch = false\n[enforce]\nread_before_edit = "off"\ndependencies = "off"\ncards = "off"\n');
     const start = await runClaudeHook({ ...base(), hook_event_name: 'SessionStart', start_reason: 'startup' });
     expect(start.stdout).toContain('observe-only');
     const pre = await runClaudeHook({ ...base(), hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: { file_path: join(repo, 'api/src/core/orch/bb.ts'), old_string: 'x', new_string: 'y' } });
@@ -275,5 +277,61 @@ describe('Claude Code hook adapter, end to end on a temporary repository', () =>
     const compact = evs.find((e) => e.t === 'compact')!.p as { paths: string[] };
     expect(compact.paths).toEqual(['api/src/core/helper.ts']);
     expect(evs.filter((e) => e.t === 'session').map((e) => (e.p as { kind: string }).kind)).toEqual(['start']);
+  });
+  it('keeps working on a session whose observation log has passed its limit, and brings the log back under it', async () => {
+    const prevMax = process.env.CTX_OBSERVATION_MAX_BYTES;
+    process.env.CTX_OBSERVATION_MAX_BYTES = String(1_000_000);
+    try {
+      await runClaudeHook({ ...base(), hook_event_name: 'SessionStart', start_reason: 'startup' });
+      await runClaudeHook({ ...base(), hook_event_name: 'PostToolUse', tool_name: 'Read', tool_input: { file_path: join(repo, 'api/src/core/orch/bb.ts') } });
+      // Days of a lead session: the same injections over and over, past the limit.
+      const store = new ObservationStore(repo, 'sess-1');
+      const line = JSON.stringify({ t: 'slice', ts: '2026-12-07T00:00:00Z', session: 'sess-1', who: 'w/claude', branch: 'main', harness: 'claude-code', p: { path: 'api/src/core/helper.ts', applicable: [], tokens: 900, rendered: 'x'.repeat(4000), dropped: [] } }) + '\n';
+      appendFileSync(store.file, line.repeat(400));
+      expect(statSync(store.file).size).toBeGreaterThan(1_000_000);
+      const r = await runClaudeHook({ ...base(), hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_input: { file_path: join(repo, 'api/src/core/orch/bb.ts'), old_string: 'helper(e);', new_string: 'helper(e); this.n++;' } });
+      expect(r.exitCode).toBe(0);
+      expect(statSync(store.file).size).toBeLessThan(1_000_000);
+      const evs = events();
+      const cov = evs.filter((e) => e.t === 'coverage').pop()!.p as CoverageRecord;
+      expect(cov.path).toBe('api/src/core/orch/bb.ts');
+      // The read from before the flood survives compaction.
+      expect(evs.some((e) => e.t === 'touch' && (e.p as { path: string }).path === 'api/src/core/orch/bb.ts' && (e.p as { mode: string }).mode === 'full')).toBe(true);
+    } finally {
+      if (prevMax === undefined) delete process.env.CTX_OBSERVATION_MAX_BYTES; else process.env.CTX_OBSERVATION_MAX_BYTES = prevMax;
+    }
+  });
+  it('a decisions file with a line it cannot read still serves every hook, and says so once per session', async () => {
+    appendFileSync(join(repo, '.ctx/decisions.ctx'), 'D d-0002 2026-12-07 w/claude - main  ->K orch.events written with an empty node\n');
+    const first = await runClaudeHook({ ...base(), hook_event_name: 'SessionStart', start_reason: 'startup' });
+    expect(first.stdout).toMatch(/Context Graph \S+ is active/);
+    expect(first.stderr).toContain('decisions.ctx:2: decision must carry -> after the node');
+    const read = await runClaudeHook({ ...base(), hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: join(repo, 'api/src/core/orch/bb.ts') } });
+    // The good decision on the same file is still served; the notice is not repeated.
+    expect(read.stdout).toContain('d-0001');
+    expect(read.stderr).toBeUndefined();
+  });
+  it('asks for decisions on the real file when a tool names it from the root while the session is in a folder, and never for tool state', async () => {
+    appendFileSync(join(repo, '.ctx/graph.ctx'), 'M .claude/** L:core\n');
+    mkdirSync(join(repo, '.claude/state/lane-a'), { recursive: true });
+    writeFileSync(join(repo, '.claude/code-kit.json'), '{}');
+    writeFileSync(join(repo, '.claude/state/lane-a/spec-check.md'), '| req | status |\n');
+    const inFolder = { ...base(), cwd: join(repo, 'api/src/core/orch') };
+    await runClaudeHook({ ...inFolder, hook_event_name: 'SessionStart', start_reason: 'startup' });
+    // Named from the project root, while the session sits in the file's own folder.
+    const edit = { tool_name: 'Edit', tool_input: { file_path: 'api/src/core/orch/bb.ts', old_string: 'helper(e);', new_string: 'helper(e); this.n++;' } };
+    await runClaudeHook({ ...inFolder, hook_event_name: 'PreToolUse', tool_use_id: 'tu-1', ...edit });
+    await runClaudeHook({ ...inFolder, hook_event_name: 'PostToolUse', tool_use_id: 'tu-1', ...edit });
+    // A lane's bookkeeping, written by the shell and by the edit tools.
+    const state = { tool_name: 'Write', tool_input: { file_path: join(repo, '.claude/state/lane-a/spec-check.md'), content: '| req | done |\n' } };
+    const pre = await runClaudeHook({ ...inFolder, hook_event_name: 'PreToolUse', tool_use_id: 'tu-2', ...state });
+    expect(pre.stdout ?? '').not.toContain('spec-check.md');
+    await runClaudeHook({ ...inFolder, hook_event_name: 'PostToolUse', tool_use_id: 'tu-2', ...state });
+    await runClaudeHook({ ...inFolder, hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: `echo done > ${join(repo, '.claude/state/lane-a/report.md')}` }, tool_response: { stdout: '' } });
+    const stop = await runClaudeHook({ ...inFolder, hook_event_name: 'Stop', stop_hook_active: false });
+    const reason = (JSON.parse(stop.stdout!) as { reason: string }).reason;
+    expect(reason).toContain('  api/src/core/orch/bb.ts');
+    expect(reason).not.toContain('orch/api/src');
+    expect(reason).not.toContain('.claude/state');
   });
 });

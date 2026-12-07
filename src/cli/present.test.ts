@@ -84,12 +84,12 @@ describe('what the Context Graph pane shows, and the person\'s acts', () => {
   });
 
   it('FILE-3 says whether an agent understood the file, and what it still has to read', async () => {
-    await read('src/a.ts', lane);
     const ctx = openRepo({ repo });
     const before = fileContext(ctx, 'src/a.ts', { session: 's1', agent: 'agent-web' });
     expect(before.understood.ok).toBe(false);
-    expect(before.understood.missing.map((m) => m.path)).toEqual(['src/b.ts']);
-    await read('src/b.ts', lane);
+    expect(before.understood.missing.map((m) => m.path)).toEqual(['src/a.ts']);
+    // TOK-1: the file read in full is enough; what it imports reaches the edit through the slice.
+    await read('src/a.ts', lane);
     expect(fileContext(openRepo({ repo }), 'src/a.ts', { session: 's1', agent: 'agent-web' }).understood.ok).toBe(true);
     // Another agent's reads never count for this one.
     expect(fileContext(openRepo({ repo }), 'src/a.ts', { session: 's1', agent: 'agent-api' }).understood.ok).toBe(false);

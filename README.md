@@ -10,8 +10,8 @@
 A plugin for Claude Code and Codex that gives AI coding agents the why behind a codebase, and makes them keep it. It does three things a session cannot do for itself:
 
 1. **Observes** what context the agent actually built before each change: which files it read in full, which it saw only through grep, which it edited on the strength of a name alone, and which of the edited file's callers were ever in context.
-2. **Anchors** the engineering context that should have applied, in a small graph kept in git, and injects the applicable slice at the moment the agent is about to edit a file. Before a turn ends, it asks for one decision per constrained file: what changed, and why, pointing at the constraint or concept the change honours.
-3. **Closes the loop** around every edit. Before it, the file must be understood: either through its **card** (the file's why, kept current with a content hash), or by reading it in full with what it imports. An edit without that is refused, with the list of what to read. After it, the card is written or brought up to date. Understanding then builds up per file, so the next agent starts from the why instead of rediscovering it.
+2. **Anchors** the engineering context that should have applied, in a small graph kept in git, and injects the applicable slice at the moment the agent is about to edit a file. Each constrained file it changes owes one decision: what changed, and why, pointing at the constraint or concept the change honours. The card writer drafts it in the background from the diff and the commit messages; the agent is asked only for what that can't tell.
+3. **Closes the loop** around every edit. Before it, the file must be understood: either through its **card** (the file's why, kept current with a content hash), which with the slice is enough to edit on, or by reading it in full. An edit without that is refused, with the list of what to read. After it, the card is written or brought up to date. Understanding then builds up per file, so the next agent starts from the why instead of rediscovering it.
 
 **Pairs with [code-kit](https://github.com/warrendeanlangeveldt/code-kit).** Context Graph explains why a file is the way it is; code-kit decides who may change it, and what has to be proved. code-kit gives each lane agent its own paths, layer rules and a spec-check before code, enforced by hooks and in CI. Each detects the other: with both, a file's card and slice carry its spec requirement and layer rule. See [Working alongside code-kit](#working-alongside-code-kit).
 
@@ -182,7 +182,7 @@ Or, without the plugin directory, `ctx install claude-code` writes the hooks int
   - A proposed rule on the file's own module appears in full. Inherited proposals appear as one line of ids, since proposals crowded next to ratified rules get skimmed. `hydrate` shows them all.
   - If the file isn't understood yet, the edit is refused instead (see [The context loop](#the-context-loop)).
 - **After each tool call:** what was touched is recorded.
-- **When something is owed:** an edited file that carries rules owes a decision, and every edited file owes its card. The next tool call carries the ask, which costs a few tokens and interrupts nothing; most are recorded from there. Only a turn that ends still owing one is held open. Claude Code shows any blocking Stop hook as an error, so the message says plainly that it's the demand, not a failure. Set `demand = false` under `[record]` to record the gap as a finding and never hold a turn.
+- **When something is owed:** an edited file that carries rules owes a decision. By default (`demand = "background"` under `[record]`) nothing holds the turn: the card writer, when it's on, drafts the decision with the file's card from the diff and the commit messages, recording what the change keeps; what it can't tell, a rule deliberately broken above all, is asked once, on the tool call after the agent's next `git commit`, and a subagent is asked once as it hands back. `demand = "block"` asks on the next tool call and holds a turn that ends still owing one (Claude Code shows any blocking Stop hook as an error, so the message says plainly that it's the demand, not a failure); `demand = "off"` records the gap as a finding.
 
 ### In the session
 
@@ -218,16 +218,16 @@ For every edit of a file:
 ```
 1. is the file understood by this agent?
      its card is fresh (the file is unchanged since the card)        → yes; the card is shown with the slice
-     otherwise: read in full this session, and what it imports too   → yes (an import with a fresh card counts)
-     even with a fresh card: an import carrying decisions or rules   → read, or its own fresh card
+     otherwise: read in full, written whole, or already edited by it  → yes
      and if the edit changes what the file exports: its importers     → read, or their fresh cards (at most max_importers)
    no → the edit is refused, naming each file to read and why
 2. the edit
 3. the card is owed: what the file is for, what it relies on, who relies on it, what it must keep true
-   asked for on the next tool call; the turn (or a subagent's hand-back) does not end until it matches the file
+   by default the card writer writes it in the background; with cards = "block" the agent is asked on the next
+   tool call, and the turn (or a subagent's hand-back) does not end until it matches the file
 ```
 
-The slice before an edit also carries what reaches the file **through its imports**. For each imported file, it shows that file's own decisions and the rules of its module that the edited file doesn't already see. A rule is often obeyed away from where it's written: an event's shape is defined in one module and recorded in another.
+The slice before an edit also carries what reaches the file **through its imports**. For each imported file, it shows that file's own decisions and the rules of its module that the edited file doesn't already see. A rule is often obeyed away from where it's written: an event's shape is defined in one module and recorded in another. That is why the imports themselves needn't be read: what the edit has to keep arrives in those lines. When a file with a fresh card is first read, the agent is told the card and the slice are enough to edit on, so it reads only the lines it needs.
 
 A **card** is an `F` record in `.ctx/cards.ctx`, written with the `card` MCP tool or `ctx card <path> --text "..."`. It carries the file's content hash, so it is fresh only while the file is unchanged; the latest card for a path is the one in force. The first time an agent reads a file, it is shown the card (or told there is none and that it must read the file in full before editing). `hydrate` and `why` show it too.
 
@@ -267,7 +267,7 @@ ctx hydrate <scope> --budget 800 --no-record
 
 It returns, in this order: the slice for each file (one per distinct chain, so a module does not repeat itself); the callers of each file with the lines that import and use it, runtime callers before tests, marked when they are already in this session's context; the decision history behind the rules in force, including legacy exceptions; what this session has already read or edited, pending decisions, and the last compaction; hints from the embedding index when enabled; and what teammates have open when an overlay is reachable. Under the budget (default 1,500 tokens) it drops hints, then callee lists, then older decisions, then caller usage lines, then callers beyond three, then live lines, then files beyond three. Rules are never dropped.
 
-The same tool is `hydrate` on the MCP server. Every call is observed: a `reach` event, and a `range` touch for each caller whose lines were returned, because that content did enter context. To hydrate automatically for the files and module ids a prompt names outright, set `hydrate_on_prompt = true` under `[slice]` in `config.toml` (`hydrate_budget` bounds it). It is off by default because it spends tokens on every prompt.
+The same tool is `hydrate` on the MCP server. Every call is observed: a `reach` event, and a `range` touch for each caller whose lines were returned, because that content did enter context. The first time an agent reads or greps under a module, its briefing arrives on its own before the read, in place of the shorter module card: once per module per agent, at most one per tool call, bounded by `hydrate_touch_budget` (600 tokens). `hydrate_on_touch = false` under `[slice]` turns it off. To hydrate also for the files and module ids a prompt names outright, set `hydrate_on_prompt = true` (`hydrate_budget` bounds it). That one is off by default because it spends tokens on every prompt.
 
 Shell observation sees through interpreter scripts as well: a heredoc fed to `python3 -`, `node -`, or `bash`, a `cat <<EOF |` handed on, or an inline `-c` / `-e`. The body is scanned for path literals and the calls that read, write, or delete them, with one level of variable resolution, so `p='src/a.ts'; open(p,'w').write(...)` is an edit of that file. A script that names no file the scanner can attribute is still recorded as an unparsed edit on `.`, and the view counts those as "edits, file unknown", because a silent zero looks like a clean session.
 
@@ -282,6 +282,14 @@ ctx doctor
 ```
 
 One line per link in the chain: the graph and its ratifiers, the instruction block, the installed plugin version against the source, running Claude Code processes that started before the plugin was installed or updated (they never loaded its hooks and look exactly like a plugin that is not wired; exit them and start again with `claude --resume`), which sessions the hooks fired in during the last 24 hours with their edit, slice, and card counts, whether ctx was only reached from the shell, and whether `ctx serve` is up. The session-start text also carries the plugin version, so asking a session what Context Graph said at start answers the same question from inside.
+
+## What it costs
+
+```sh
+ctx status [--session <id> | --all]
+```
+
+What Context Graph cost a session against what it saved, in tokens: everything its hooks put in agents' context (at session start, before tool calls, at prompts and turn ends), the decisions and cards agents wrote because they were asked, and the steps it asked for (edits refused until a read, turn ends held), set against the full reads a fresh card stood in for, at each file's size. What the card writer recorded in the background is counted apart, as it runs on its own requests. The counts are kept beside each session's observations as the hooks act, so they survive the log being compacted.
 
 ## Record and inspect decisions
 
@@ -333,7 +341,7 @@ ctx module L:billing --paths "src/billing/** src/invoices/**" --name "Billing"
 - **Where it refuses:** both refuse, before changing anything, on the default branch or one code-kit protects, and when you aren't among the ratifiers.
 - **Agents can't:** both are your own acts, and the hooks refuse them from every agent.
 
-**What the session shows.** `ctx file <path> [--agent <id>]` gives a file's card (current or stale), rules, chain and newest decisions, and whether an agent has understood it, with what it still has to read. `ctx agents` gives each agent's coverage for the session: files read in full, files only searched, files edited (and whether each was understood first), and cards still owed. Both take `--json`, which the coming Context Graph mod reads (`docs/brief.md`).
+**What the session shows.** `ctx file <path> [--agent <id>]` gives a file's card (current or stale), rules, chain and newest decisions, and whether an agent has understood it, with what it still has to read. `ctx agents` gives each agent's coverage for the session: files read in full, files only searched, files edited (and whether each was understood first), and the cards and decisions still owed, each decision with the rules it's owed under (what the card writer drafts from). Both take `--json`, which the coming Context Graph mod reads (`docs/brief.md`).
 
 **Delegated ratification.** For a lead that runs without a person watching, such as an autonomous team, the repository's `.ctx/config.toml` can name a delegated ratifier and the kinds it may ratify:
 

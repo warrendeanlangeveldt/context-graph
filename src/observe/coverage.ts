@@ -27,11 +27,15 @@ export function computeCoverage(
   const delegated = new Set<string>();
   let lastDirectTouchOfPath = -1;
   let lastCompact = -1;
+  // A read recorded as its call started, whose call then failed, never reached the context.
+  const failed = new Set<string>();
+  for (const e of events) if ((e.t === 'touch' || e.t === 'edit') && (e.p as Touch).mode === 'failed' && (e.p as Touch).toolUseId) failed.add((e.p as Touch).toolUseId!);
 
   events.forEach((e, i) => {
     if (e.t === 'compact') { lastCompact = i; return; }
     if (e.t !== 'touch' && e.t !== 'edit') return;
-    const p = e.p as Touch;
+    let p = e.p as Touch;
+    if (p.toolUseId && p.mode !== 'failed' && failed.has(p.toolUseId)) p = { ...p, mode: 'failed' };
     const mode: AccessMode = p.origin === 'subagent' ? 'delegated' : p.mode;
     if (p.origin === 'subagent') delegated.add(p.path);
     const prev = loaded[p.path];

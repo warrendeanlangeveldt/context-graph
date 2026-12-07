@@ -1,7 +1,7 @@
 import { cardState } from '../cards/cards.js';
 import type { Graph } from '../graph/graph.js';
 import { isActiveMode, isPathId, type DRecord, type ERecord } from '../graph/records.js';
-import { appendRecord } from '../graph/write.js';
+import { appendRecord, roundTripProblem } from '../graph/write.js';
 import type { PendingEntry, SessionState } from '../observe/store.js';
 import { walk, demandsDecision, type WalkResult } from '../walker/walk.js';
 
@@ -135,8 +135,8 @@ export class Recorder {
    * recorded from here, which is the point: the turn-end block is a backstop, and a backstop that rarely
    * fires is the difference between a prompt and an interruption.
    */
-  nudge(opts: { cards?: boolean } = {}): string | undefined {
-    const pending = this.pending();
+  nudge(opts: { cards?: boolean; decisions?: boolean; background?: boolean } = {}): string | undefined {
+    const pending = opts.decisions === false ? [] : this.pending();
     const cards = opts.cards ? this.cardsOwed() : [];
     if (!pending.length && !cards.length) return undefined;
     const key = [...pending.map((p) => p.path).sort(), '|cards|', ...cards].join('|');
@@ -148,7 +148,9 @@ export class Recorder {
       out.push(
         `Context Graph: ${pending.length === 1 ? 'a file you edited carries rules' : `${pending.length} files you edited carry rules`} and owes a decision.`,
         ...pending.map((p) => `  ${p.path}${p.symbol ? `#${p.symbol}` : ''}  [${activeFirst(this.graph, p.constraints)}]`),
-        'Record it now with the `record` tool (node, serves, text = why) while the reason is fresh. The turn will otherwise stop to ask.',
+        opts.background
+          ? 'The card writer drafts what it can from the diff and the commits; record any it can\'t tell, above all a rule you deliberately broke (overrides), with the `record` tool (node, serves, text = why). Nothing is held: this is asked once.'
+          : 'Record it now with the `record` tool (node, serves, text = why) while the reason is fresh. The turn will otherwise stop to ask.',
       );
     }
     if (cards.length) out.push(cardAsk(cards));
@@ -165,11 +167,19 @@ export class Recorder {
   record(input: RecordInput): RecordResult {
     const g = this.graph;
     const warnings: string[] = [];
-    const node = g.resolve(input.node);
+    const node = g.resolve(input.node.trim());
+    // The decisions file separates fields by spaces: an empty node, or one with a space in it, moves every
+    // field after it, and the line can't be read back. The repository root normalises to an empty path.
+    if (!node || node === '.' || node === '_') {
+      const k = g.constraints.get(input.serves.trim());
+      throw new RecordError(`node is empty: name the file, the module (L:…) or the concept (C:…) the decision is about, not the repository root.${k ? ` For a decision about the whole repository, record it on the module ${input.serves.trim()} is attached to: ${k.attachedTo}.` : ''}`);
+    }
+    if (/\s/.test(node)) throw new RecordError(`node "${node}" contains a space, which the decisions file can't hold; name a file without spaces, or its module (L:…)`);
+    if (/\s/.test(input.serves.trim())) throw new RecordError(`serves "${input.serves}" contains a space; give one constraint or concept id`);
     const w = isPathId(node) ? walk(g, node) : undefined;
     const applicable = w?.applicable ?? [];
 
-    let serves = input.serves;
+    let serves = input.serves.trim();
     if (!g.targetExists(serves) && g.targetExists(`C:${serves}`)) serves = `C:${serves}`;
     if (!g.targetExists(serves)) {
       throw new RecordError(`-> target ${input.serves} does not exist as a constraint or concept`, applicable);
@@ -190,9 +200,9 @@ export class Recorder {
       kind: 'D',
       id: g.nextDecisionId(),
       date: input.date ?? today(),
-      who: input.who,
+      who: oneToken(input.who) || 'unknown',
       sha: '-',
-      branch: input.branch,
+      branch: oneToken(input.branch) || 'detached',
       node,
       serves,
       text: input.text.replace(/\s+/g, ' ').trim(),
@@ -200,6 +210,9 @@ export class Recorder {
     };
     if (overrides) decision.overrides = overrides;
     if (!decision.text) throw new RecordError('decision text is required', applicable);
+    // Whatever gets this far, a line the parser can't read back is never written.
+    const problem = roundTripProblem(decision);
+    if (problem) throw new RecordError(`this decision can't be written so it reads back the same: ${problem}. Reword the text (it must not start with "!") or name the node differently`, applicable);
     appendRecord(g.decisionsFile, decision);
     g.addDecision(decision);
 
@@ -225,7 +238,7 @@ export class Recorder {
    * up to `maxBlocks` consecutive times on the same pending set, then records no-decision
    * entries so the session can end.
    */
-  stopDecision(opts: { maxBlocks: number; stopHookActive?: boolean; who: string; branch: string; decisions?: boolean; cards?: boolean }): { block: boolean; reason?: string; gaveUp: DRecord[]; cardsUnwritten: string[] } {
+  stopDecision(opts: { maxBlocks: number; stopHookActive?: boolean; who: string; branch: string; decisions?: boolean; cards?: boolean; background?: boolean }): { block: boolean; reason?: string; gaveUp: DRecord[]; cardsUnwritten: string[] } {
     this.dropProvisional();
     const pending = opts.decisions === false ? [] : this.pending();
     const cards = opts.cards ? this.cardsOwed() : [];
@@ -266,7 +279,7 @@ export class Recorder {
       return { block: false, gaveUp, cardsUnwritten };
     }
 
-    const out: string[] = [`Context Graph is asking for ${pending.length && cards.length ? 'decisions and cards' : pending.length ? 'a decision' : 'file cards'} before this turn ends. This is the demand working, not a failure.`];
+    const out: string[] = [`Context Graph is asking for ${pending.length && cards.length ? 'decisions and cards' : pending.length ? 'a decision' : 'file cards'} before ${opts.background ? 'you hand back' : 'this turn ends'}. This is the demand working, not a failure.`];
     if (pending.length) {
       const proposedOnly = pending.every((p) => p.constraints.every((id) => this.graph.constraints.get(id)?.mode === 'G?'));
       out.push(
@@ -298,6 +311,9 @@ function activeFirst(graph: Graph, ids: string[]): string {
   const proposed = ids.length - active.length;
   return [...active.slice(0, 6), ...(active.length > 6 ? [`+${active.length - 6} more`] : []), ...(proposed ? [`+${proposed} proposed`] : [])].join(', ');
 }
+
+/** A value written as one field: its spaces become hyphens. */
+function oneToken(s: string): string { return s.trim().replace(/\s+/g, '-'); }
 
 function idNumber(id: string): number { return Number(/(\d+)$/.exec(id)?.[1] ?? 0); }
 

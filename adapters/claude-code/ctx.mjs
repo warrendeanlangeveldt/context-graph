@@ -830,7 +830,13 @@ function resolveGraphDir(root) {
   return void 0;
 }
 function toRepoRelative(root, p, cwd) {
-  const abs = isAbsolute2(p) ? p : resolve2(cwd ?? root, p);
+  let abs = isAbsolute2(p) ? p : resolve2(cwd ?? root, p);
+  if (!isAbsolute2(p) && cwd && resolve2(cwd) !== resolve2(root) && !existsSync2(abs)) {
+    const fromRoot = resolve2(root, p);
+    const here = relative(root, resolve2(cwd)).split(sep).join("/");
+    const written = p.replace(/^\.\//, "");
+    if (existsSync2(fromRoot) || here && !here.startsWith("..") && (written === here || written.startsWith(`${here}/`))) abs = fromRoot;
+  }
   const rel = relative(root, abs);
   if (rel.startsWith("..") || isAbsolute2(rel)) return abs.split(sep).join("/");
   return rel.split(sep).join("/");
@@ -892,57 +898,6 @@ var init_writer = __esm({
     init_paths();
     WRITER_STALE_MS = 2 * 6e4;
     fileOf = (root) => join2(ctxHome(), "writers", `${checkoutHash(root)}.json`);
-  }
-});
-
-// src/cli/person-acts.ts
-function withoutHeredocs(command) {
-  const out = [];
-  let until = null;
-  for (const line of command.split("\n")) {
-    if (until) {
-      if (line.trim() === until) until = null;
-      continue;
-    }
-    out.push(line);
-    const m = /(?<!<)<<-?\s*(['"]?)([\w.-]+)\1(?!<)/.exec(line);
-    if (m && !line.includes("<<<")) until = m[2];
-  }
-  return out.join("\n");
-}
-function segments(command) {
-  const text = withoutHeredocs(command);
-  const out = [];
-  let start = 0;
-  let quote = null;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (c === "\\") {
-      i += 1;
-      continue;
-    }
-    if (quote) {
-      if (c === quote) quote = null;
-      continue;
-    }
-    if (c === '"' || c === "'") quote = c;
-    else if (/[;&|\n()`]/.test(c)) {
-      out.push(text.slice(start, i));
-      start = i + 1;
-    }
-  }
-  out.push(text.slice(start));
-  return out;
-}
-function isPersonsGraphAct(command) {
-  return segments(command).some((s) => ACT.test(s));
-}
-var CTX, ACT;
-var init_person_acts = __esm({
-  "src/cli/person-acts.ts"() {
-    "use strict";
-    CTX = String.raw`(?:ctx|node\s+["']?[^\s"']*ctx\.mjs["']?|npx\s+(?:--yes\s+)?@warren-dean/context-graph(?:@\S+)?)`;
-    ACT = new RegExp(String.raw`^\s*${CTX}\s+(?:ratify\b[^;&|\n]*\s--commit\b|drop\b|settings\s+set\b)`);
   }
 });
 
@@ -1873,9 +1828,9 @@ var require_parse = __commonJS({
       const peek = state.peek = (n = 1) => input[state.index + n];
       const advance = state.advance = () => input[++state.index] || "";
       const remaining = () => input.slice(state.index + 1);
-      const consume = (value2 = "", num = 0) => {
+      const consume = (value2 = "", num2 = 0) => {
         state.consumed += value2;
-        state.index += num;
+        state.index += num2;
       };
       const append = (token) => {
         state.output += token.output != null ? token.output : token.value;
@@ -2574,9 +2529,9 @@ var require_picomatch = __commonJS({
     var utils = require_utils();
     var constants2 = require_constants();
     var isObject2 = (val) => val && typeof val === "object" && !Array.isArray(val);
-    var picomatch5 = (glob, options, returnState = false) => {
+    var picomatch6 = (glob, options, returnState = false) => {
       if (Array.isArray(glob)) {
-        const fns = glob.map((input) => picomatch5(input, options, returnState));
+        const fns = glob.map((input) => picomatch6(input, options, returnState));
         const arrayMatcher = (str2) => {
           for (const isMatch of fns) {
             const state2 = isMatch(str2);
@@ -2592,16 +2547,16 @@ var require_picomatch = __commonJS({
       }
       const opts = options || {};
       const posix = opts.windows;
-      const regex = isState ? picomatch5.compileRe(glob, options) : picomatch5.makeRe(glob, options, false, true);
+      const regex = isState ? picomatch6.compileRe(glob, options) : picomatch6.makeRe(glob, options, false, true);
       const state = regex.state;
       delete regex.state;
       let isIgnored = () => false;
       if (opts.ignore) {
         const ignoreOpts = { ...options, ignore: null, onMatch: null, onResult: null };
-        isIgnored = picomatch5(opts.ignore, ignoreOpts, returnState);
+        isIgnored = picomatch6(opts.ignore, ignoreOpts, returnState);
       }
       const matcher = (input, returnObject = false) => {
-        const { isMatch, match, output } = picomatch5.test(input, regex, options, { glob, posix });
+        const { isMatch, match, output } = picomatch6.test(input, regex, options, { glob, posix });
         const result = { glob, state, regex, posix, input, output, match, isMatch };
         if (typeof opts.onResult === "function") {
           opts.onResult(result);
@@ -2627,7 +2582,7 @@ var require_picomatch = __commonJS({
       }
       return matcher;
     };
-    picomatch5.test = (input, regex, options, { glob, posix } = {}) => {
+    picomatch6.test = (input, regex, options, { glob, posix } = {}) => {
       if (typeof input !== "string") {
         throw new TypeError("Expected input to be a string");
       }
@@ -2644,24 +2599,24 @@ var require_picomatch = __commonJS({
       }
       if (match === false || opts.capture === true) {
         if (opts.matchBase === true || opts.basename === true) {
-          match = picomatch5.matchBase(input, regex, options, posix);
+          match = picomatch6.matchBase(input, regex, options, posix);
         } else {
           match = regex.exec(output);
         }
       }
       return { isMatch: Boolean(match), match, output };
     };
-    picomatch5.matchBase = (input, glob, options, posix = options && options.windows) => {
-      const regex = glob instanceof RegExp ? glob : picomatch5.makeRe(glob, options);
+    picomatch6.matchBase = (input, glob, options, posix = options && options.windows) => {
+      const regex = glob instanceof RegExp ? glob : picomatch6.makeRe(glob, options);
       return regex.test(utils.basename(input, { windows: posix }));
     };
-    picomatch5.isMatch = (str2, patterns, options) => picomatch5(patterns, options)(str2);
-    picomatch5.parse = (pattern, options) => {
-      if (Array.isArray(pattern)) return pattern.map((p) => picomatch5.parse(p, options));
+    picomatch6.isMatch = (str2, patterns, options) => picomatch6(patterns, options)(str2);
+    picomatch6.parse = (pattern, options) => {
+      if (Array.isArray(pattern)) return pattern.map((p) => picomatch6.parse(p, options));
       return parse3(pattern, { ...options, fastpaths: false });
     };
-    picomatch5.scan = (input, options) => scan(input, options);
-    picomatch5.compileRe = (state, options, returnOutput = false, returnState = false) => {
+    picomatch6.scan = (input, options) => scan(input, options);
+    picomatch6.compileRe = (state, options, returnOutput = false, returnState = false) => {
       if (returnOutput === true) {
         return state.output;
       }
@@ -2672,13 +2627,13 @@ var require_picomatch = __commonJS({
       if (state && state.negated === true) {
         source = `^(?!${source}).*$`;
       }
-      const regex = picomatch5.toRegex(source, options);
+      const regex = picomatch6.toRegex(source, options);
       if (returnState === true) {
         regex.state = state;
       }
       return regex;
     };
-    picomatch5.makeRe = (input, options = {}, returnOutput = false, returnState = false) => {
+    picomatch6.makeRe = (input, options = {}, returnOutput = false, returnState = false) => {
       if (!input || typeof input !== "string") {
         throw new TypeError("Expected a non-empty string");
       }
@@ -2689,9 +2644,9 @@ var require_picomatch = __commonJS({
       if (!parsed.output) {
         parsed = parse3(input, options);
       }
-      return picomatch5.compileRe(parsed, options, returnOutput, returnState);
+      return picomatch6.compileRe(parsed, options, returnOutput, returnState);
     };
-    picomatch5.toRegex = (source, options) => {
+    picomatch6.toRegex = (source, options) => {
       try {
         const opts = options || {};
         return new RegExp(source, opts.flags || (opts.nocase ? "i" : ""));
@@ -2700,8 +2655,8 @@ var require_picomatch = __commonJS({
         return /$^/;
       }
     };
-    picomatch5.constants = constants2;
-    module.exports = picomatch5;
+    picomatch6.constants = constants2;
+    module.exports = picomatch6;
   }
 });
 
@@ -2711,14 +2666,65 @@ var require_picomatch2 = __commonJS({
     "use strict";
     var pico = require_picomatch();
     var utils = require_utils();
-    function picomatch5(glob, options, returnState = false) {
+    function picomatch6(glob, options, returnState = false) {
       if (options && (options.windows === null || options.windows === void 0)) {
         options = { ...options, windows: utils.isWindows() };
       }
       return pico(glob, options, returnState);
     }
-    Object.assign(picomatch5, pico);
-    module.exports = picomatch5;
+    Object.assign(picomatch6, pico);
+    module.exports = picomatch6;
+  }
+});
+
+// src/cli/person-acts.ts
+function withoutHeredocs(command) {
+  const out = [];
+  let until = null;
+  for (const line of command.split("\n")) {
+    if (until) {
+      if (line.trim() === until) until = null;
+      continue;
+    }
+    out.push(line);
+    const m = /(?<!<)<<-?\s*(['"]?)([\w.-]+)\1(?!<)/.exec(line);
+    if (m && !line.includes("<<<")) until = m[2];
+  }
+  return out.join("\n");
+}
+function segments(command) {
+  const text = withoutHeredocs(command);
+  const out = [];
+  let start = 0;
+  let quote = null;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\\") {
+      i += 1;
+      continue;
+    }
+    if (quote) {
+      if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
+    else if (/[;&|\n()`]/.test(c)) {
+      out.push(text.slice(start, i));
+      start = i + 1;
+    }
+  }
+  out.push(text.slice(start));
+  return out;
+}
+function isPersonsGraphAct(command) {
+  return segments(command).some((s) => ACT.test(s));
+}
+var CTX, ACT;
+var init_person_acts = __esm({
+  "src/cli/person-acts.ts"() {
+    "use strict";
+    CTX = String.raw`(?:ctx|node\s+["']?[^\s"']*ctx\.mjs["']?|npx\s+(?:--yes\s+)?@warren-dean/context-graph(?:@\S+)?)`;
+    ACT = new RegExp(String.raw`^\s*${CTX}\s+(?:ratify\b[^;&|\n]*\s--commit\b|drop\b|settings\s+set\b)`);
   }
 });
 
@@ -2907,6 +2913,20 @@ function parseText(text, file) {
   }
   return out;
 }
+function parseTextSkipping(text, file, onError) {
+  const out = [];
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    try {
+      const r = parseLine(lines[i], i + 1, file);
+      if (r) out.push(r);
+    } catch (e) {
+      if (!(e instanceof ParseError)) throw e;
+      onError(e);
+    }
+  }
+  return out;
+}
 var ParseError, MODES, RELATIONS;
 var init_parse = __esm({
   "src/graph/parse.ts"() {
@@ -2994,7 +3014,7 @@ var init_graph = __esm({
         g.ingest(parseText(readFileSync3(graphFile, "utf8"), graphFile));
         for (const name of [DECISIONS_FILE, ALIASES_FILE, PROPOSALS_FILE, CARDS_FILE]) {
           const f = join3(dir, name);
-          if (existsSync3(f)) g.ingest(parseText(readFileSync3(f, "utf8"), f));
+          if (existsSync3(f)) g.ingest(parseTextSkipping(readFileSync3(f, "utf8"), f, (e) => g.loadFindings.push({ level: "error", rule: "parse", message: `${e.message}; the line is skipped until it is fixed or removed`, file: f, line: e.line })));
         }
         g.finalise();
         return g;
@@ -3266,6 +3286,144 @@ var init_toml = __esm({
   }
 });
 
+// src/tool-adapters/code-kit.ts
+import { spawnSync } from "node:child_process";
+import { existsSync as existsSync4, readFileSync as readFileSync4 } from "node:fs";
+import { homedir as homedir2 } from "node:os";
+import { join as join4 } from "node:path";
+function codeKitCli() {
+  if (cli !== void 0) return cli;
+  cli = null;
+  const env = process.env.CODE_KIT_CLI;
+  if (env && existsSync4(env)) return cli = env;
+  const registry2 = join4(process.env.CLAUDE_CONFIG_DIR ?? join4(homedir2(), ".claude"), "plugins", "installed_plugins.json");
+  try {
+    const plugins = JSON.parse(readFileSync4(registry2, "utf8")).plugins ?? {};
+    const installs = Object.entries(plugins).filter(([k]) => k.startsWith("code-kit@")).flatMap(([, v]) => v);
+    installs.sort((a, b) => (b.lastUpdated ?? "").localeCompare(a.lastUpdated ?? ""));
+    for (const i of installs) {
+      const bin = i.installPath ? join4(i.installPath, "bin", "code-kit.mjs") : "";
+      if (bin && existsSync4(bin)) return cli = bin;
+    }
+  } catch {
+  }
+  return cli;
+}
+function traceFile(root, path) {
+  const key = `${root}\0${path}`;
+  if (traces.has(key)) return traces.get(key);
+  const bin = codeKitCli();
+  let trace = null;
+  if (bin) {
+    const r = spawnSync(process.execPath, [bin, "trace", path, "--json"], { cwd: root, encoding: "utf8", timeout: 3e3 });
+    if (r.status === 0) {
+      try {
+        trace = JSON.parse(r.stdout);
+      } catch {
+        trace = null;
+      }
+    }
+  }
+  traces.set(key, trace);
+  return trace;
+}
+var cli, traces, codeKitAdapter;
+var init_code_kit = __esm({
+  "src/tool-adapters/code-kit.ts"() {
+    "use strict";
+    traces = /* @__PURE__ */ new Map();
+    codeKitAdapter = {
+      name: "code-kit",
+      detect: (root) => existsSync4(join4(root, ".claude", "code-kit.json")),
+      // A lane's spec-check tables, reports and approvals: code-kit's bookkeeping, not code to explain.
+      statePaths: () => [".claude/state/**"],
+      fileFacts(root, path) {
+        const t = traceFile(root, path);
+        if (!t) return void 0;
+        const lines = [];
+        for (const r of t.requirements.slice(0, 3)) lines.push(`spec  ${r.id} ${r.title}  (${r.spec}${r.stories.length ? `; ${r.stories.join(", ")}` : ""})`);
+        if (t.requirements.length > 3) lines.push(`spec  and ${t.requirements.length - 3} more: code-kit trace ${path}`);
+        const owner = t.lane ? `lane ${t.lane.name} (${t.lane.agent})` : t.owner ? `owner ${t.owner}` : "no owner: nobody may write it";
+        const layer = t.layer ? `; layer ${t.layer.name}, may import ${t.layer.mayImport.length ? t.layer.mayImport.join(", ") : "only itself"}${t.layer.denyPackages.length ? `, never ${t.layer.denyPackages.join(", ")}` : ""}` : "";
+        lines.push(`code-kit  ${owner}${layer}`);
+        return { lines, requirements: t.requirements.map((r) => r.id) };
+      },
+      // code-kit protects .ctx/config.toml under its approval "ctx": the person's change is approved in its
+      // log, marked as made in Context Graph's pane when it was.
+      recordPersonsChange(root, change) {
+        const bin = codeKitCli();
+        if (!bin || change.file !== ".ctx/config.toml") return [];
+        const r = spawnSync(
+          process.execPath,
+          [bin, "approve", "ctx", "--reason", change.reason, ...change.via === "pane" ? ["--via", "context-graph"] : []],
+          { cwd: root, encoding: "utf8", timeout: 1e4 }
+        );
+        return r.status === 0 ? ["code-kit's approval log keeps it as your change when it's committed."] : [];
+      },
+      // code-kit's harness pauses background agents at harness.background.pauseAtPercent (80 unless set).
+      pauseAtPercent(root) {
+        try {
+          const c = JSON.parse(readFileSync4(join4(root, ".claude", "code-kit.json"), "utf8"));
+          const v = c.harness?.background?.pauseAtPercent;
+          return typeof v === "number" && v > 0 && v <= 100 ? v : 80;
+        } catch {
+          return void 0;
+        }
+      },
+      // The person paused code-kit's lead loop (its band's Pause): the card writer and curator wait too.
+      backgroundPaused(root) {
+        const bin = codeKitCli();
+        if (!bin) return false;
+        const r = spawnSync(process.execPath, [bin, "loop", "--json"], { cwd: root, encoding: "utf8", timeout: 3e3 });
+        if (r.status !== 0) return false;
+        try {
+          return JSON.parse(r.stdout).paused === true;
+        } catch {
+          return false;
+        }
+      },
+      protectedBranches(root) {
+        try {
+          const c = JSON.parse(readFileSync4(join4(root, ".claude", "code-kit.json"), "utf8"));
+          return c.branches?.protected ?? ["main", "master"];
+        } catch {
+          return ["main", "master"];
+        }
+      },
+      sessionNote: () => "code-kit is active here: file cards and slices carry the spec requirement a file delivers, its lane, and its layer rules. code-kit refuses writes outside a lane or across a layer; ctx records the why."
+    };
+  }
+});
+
+// src/tool-adapters/index.ts
+function toolAdapters(root) {
+  return TOOL_ADAPTERS.filter((a) => a.detect(root));
+}
+function factsFor(root, path) {
+  const out = { lines: [], requirements: [] };
+  for (const a of toolAdapters(root)) {
+    const f = a.fileFacts(root, path);
+    if (!f) continue;
+    out.lines.push(...f.lines);
+    for (const r of f.requirements) if (!out.requirements.includes(r)) out.requirements.push(r);
+  }
+  return out;
+}
+function toolStatePaths(root) {
+  return [...new Set(toolAdapters(root).flatMap((a) => a.statePaths?.(root) ?? []))];
+}
+function toolProtectedBranches(root) {
+  return [...new Set(toolAdapters(root).flatMap((a) => a.protectedBranches?.(root) ?? []))];
+}
+var TOOL_ADAPTERS;
+var init_tool_adapters = __esm({
+  "src/tool-adapters/index.ts"() {
+    "use strict";
+    init_code_kit();
+    TOOL_ADAPTERS = [codeKitAdapter];
+  }
+});
+
 // src/core/harness.ts
 function defaultHarness() {
   return Object.fromEntries(HARNESS_KEYS.map((k) => [k, HARNESS[k].default]));
@@ -3354,17 +3512,19 @@ var init_harness = __esm({
 });
 
 // src/core/context.ts
-import { existsSync as existsSync4, readFileSync as readFileSync4 } from "node:fs";
-import { join as join4, resolve as resolve3 } from "node:path";
+import { existsSync as existsSync5, readFileSync as readFileSync5 } from "node:fs";
+import { join as join5, resolve as resolve3 } from "node:path";
 function defaultConfig() {
   return {
     sliceEnabled: "on",
     maxTokens: 300,
     maxDecisions: 4,
     maxBlocks: 2,
-    demand: true,
+    demand: "background",
     hydrateOnPrompt: false,
     hydrateBudget: 1500,
+    hydrateOnTouch: true,
+    hydrateTouchBudget: 600,
     shellParsing: true,
     forward: false,
     overlayUrl: "",
@@ -3380,6 +3540,7 @@ function defaultConfig() {
     packs: ["auto"],
     packBindings: {},
     enforce: { readBeforeEdit: "block", dependencies: "block", cards: "background", maxImporters: 5 },
+    ignore: [".ctx/**"],
     cardsExclude: [
       ".ctx/**",
       ".claude/**",
@@ -3424,6 +3585,8 @@ function openRepo(opts = {}) {
   const root = opts.repo ? findRepoRoot(resolve3(opts.repo)) : sessionRoot(opts.cwd ?? process.cwd());
   const graphDir = opts.graph ? resolve3(opts.graph) : resolveGraphDir(root);
   const config2 = loadConfig(graphDir);
+  for (const g of toolStatePaths(root)) if (!config2.ignore.includes(g)) config2.ignore.push(g);
+  for (const g of config2.ignore) if (!config2.cardsExclude.includes(g)) config2.cardsExclude.push(g);
   const ctx = { root, config: config2 };
   if (graphDir) {
     ctx.graphDir = graphDir;
@@ -3453,8 +3616,8 @@ function days(v, fallback) {
 function loadConfig(graphDir) {
   const cfg = defaultConfig();
   const apply = (file) => {
-    if (!existsSync4(file)) return;
-    const t = parseToml(readFileSync4(file, "utf8"));
+    if (!existsSync5(file)) return;
+    const t = parseToml(readFileSync5(file, "utf8"));
     const enabled = tomlGet(t, "slice", "enabled", cfg.sliceEnabled === "on");
     if (enabled === true) cfg.sliceEnabled = "on";
     else if (enabled === false) cfg.sliceEnabled = "off";
@@ -3462,9 +3625,13 @@ function loadConfig(graphDir) {
     cfg.maxTokens = tomlGet(t, "slice", "max_tokens", cfg.maxTokens);
     cfg.maxDecisions = tomlGet(t, "slice", "max_decisions", cfg.maxDecisions);
     cfg.maxBlocks = tomlGet(t, "record", "max_blocks", cfg.maxBlocks);
-    cfg.demand = tomlGet(t, "record", "demand", cfg.demand);
+    const demand = tomlGet(t, "record", "demand", cfg.demand);
+    if (demand === "background" || demand === "block" || demand === "off") cfg.demand = demand;
+    else if (typeof demand === "boolean") cfg.demand = demand ? "background" : "off";
     cfg.hydrateOnPrompt = tomlGet(t, "slice", "hydrate_on_prompt", cfg.hydrateOnPrompt);
     cfg.hydrateBudget = tomlGet(t, "slice", "hydrate_budget", cfg.hydrateBudget);
+    cfg.hydrateOnTouch = tomlGet(t, "slice", "hydrate_on_touch", cfg.hydrateOnTouch);
+    cfg.hydrateTouchBudget = tomlGet(t, "slice", "hydrate_touch_budget", cfg.hydrateTouchBudget);
     cfg.shellParsing = tomlGet(t, "observe", "shell_parsing", cfg.shellParsing);
     cfg.forward = tomlGet(t, "observe", "forward", cfg.forward);
     cfg.overlayUrl = tomlGet(t, "overlay", "url", cfg.overlayUrl);
@@ -3500,23 +3667,24 @@ function loadConfig(graphDir) {
     else if (typeof cards === "boolean") cfg.enforce.cards = cards ? "block" : "off";
     cfg.enforce.maxImporters = tomlGet(t, "enforce", "max_importers", cfg.enforce.maxImporters);
     for (const g of tomlGet(t, "cards", "exclude", [])) if (!cfg.cardsExclude.includes(g)) cfg.cardsExclude.push(g);
+    for (const g of tomlGet(t, "paths", "ignore", [])) if (!cfg.ignore.includes(g)) cfg.ignore.push(g);
     const bindings = t["init.packs"];
     if (bindings) {
       for (const [k, v] of Object.entries(bindings)) if (typeof v === "string") cfg.packBindings[k] = v;
     }
   };
   if (graphDir) {
-    apply(join4(graphDir, "config.toml"));
-    cfg.delegate = delegateFrom(join4(graphDir, "config.toml"));
-    const file = join4(graphDir, "config.toml");
-    if (existsSync4(file)) cfg.harness = harnessFrom(parseToml(readFileSync4(file, "utf8")).harness);
+    apply(join5(graphDir, "config.toml"));
+    cfg.delegate = delegateFrom(join5(graphDir, "config.toml"));
+    const file = join5(graphDir, "config.toml");
+    if (existsSync5(file)) cfg.harness = harnessFrom(parseToml(readFileSync5(file, "utf8")).harness);
   }
-  apply(join4(ctxHome(), "config.toml"));
+  apply(join5(ctxHome(), "config.toml"));
   return cfg;
 }
 function delegateFrom(file) {
-  if (!existsSync4(file)) return null;
-  const t = parseToml(readFileSync4(file, "utf8"));
+  if (!existsSync5(file)) return null;
+  const t = parseToml(readFileSync5(file, "utf8"));
   const ratifier = tomlGet(t, "delegate", "ratifier", "").trim();
   if (!ratifier) return null;
   const kinds = tomlGet(t, "delegate", "may_ratify", ["guidance"]);
@@ -3529,6 +3697,7 @@ var init_context = __esm({
     init_graph();
     init_paths();
     init_toml();
+    init_tool_adapters();
     init_harness();
     DELEGATE_KINDS = ["guidance", "enforced", "concepts", "retirements", "modules"];
   }
@@ -3563,8 +3732,8 @@ var init_git = __esm({
 });
 
 // src/index/imports.ts
-import { existsSync as existsSync5, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync5, statSync as statSync2, writeFileSync as writeFileSync2 } from "node:fs";
-import { dirname as dirname2, join as join5, relative as relative2, resolve as resolve4, sep as sep2 } from "node:path";
+import { existsSync as existsSync6, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync6, statSync as statSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import { dirname as dirname2, join as join6, relative as relative2, resolve as resolve4, sep as sep2 } from "node:path";
 function buildImportIndex(root) {
   const files = [];
   walkDir(root, root, files);
@@ -3573,7 +3742,7 @@ function buildImportIndex(root) {
   for (const f of files) {
     let src;
     try {
-      src = readFileSync5(join5(root, ...f.split("/")), "utf8");
+      src = readFileSync6(join6(root, ...f.split("/")), "utf8");
     } catch {
       continue;
     }
@@ -3600,7 +3769,7 @@ function walkDir(root, dir, out) {
   }
   for (const name of entries) {
     if (SKIP_DIRS.has(name)) continue;
-    const full = join5(dir, name);
+    const full = join6(dir, name);
     let st;
     try {
       st = statSync2(full);
@@ -3627,12 +3796,12 @@ function callersOf(index, path) {
   return out.sort();
 }
 function loadOrBuildImportIndex(root, maxAgeMs = 15 * 60 * 1e3) {
-  const dir = join5(ctxHome(), "index");
-  const file = join5(dir, `${checkoutHash(root)}.json`);
+  const dir = join6(ctxHome(), "index");
+  const file = join6(dir, `${checkoutHash(root)}.json`);
   const head = headSha(root);
-  if (existsSync5(file)) {
+  if (existsSync6(file)) {
     try {
-      const cached4 = JSON.parse(readFileSync5(file, "utf8"));
+      const cached4 = JSON.parse(readFileSync6(file, "utf8"));
       const age = Date.now() - new Date(cached4.builtAt).getTime();
       if (cached4.head === head && age < maxAgeMs) return cached4;
     } catch {
@@ -3742,7 +3911,21 @@ var init_symbols = __esm({
 });
 
 // src/graph/write.ts
-import { appendFileSync, existsSync as existsSync6, readFileSync as readFileSync6 } from "node:fs";
+import { appendFileSync, existsSync as existsSync7, readFileSync as readFileSync7 } from "node:fs";
+function roundTripProblem(r) {
+  const line = formatRecord(r);
+  if (/[\r\n]/.test(line)) return "it would span more than one line";
+  let back;
+  try {
+    back = parseLine(line, 1);
+  } catch (e) {
+    return `the parser would reject it (${e.message.replace(/^<memory>:1: /, "")})`;
+  }
+  if (!back) return "it would read back as a blank line or a comment";
+  const again = formatRecord(back);
+  if (again !== line) return `it would read back as a different record: ${again}`;
+  return void 0;
+}
 function formatRecord(r) {
   switch (r.kind) {
     case "M":
@@ -3773,9 +3956,11 @@ function formatRecord(r) {
   }
 }
 function appendRecord(file, r) {
+  const problem = roundTripProblem(r);
+  if (problem) throw new Error(`refusing to write a ${r.kind} record that ${file} couldn't read back: ${problem}`);
   let prefix = "";
-  if (existsSync6(file)) {
-    const cur = readFileSync6(file, "utf8");
+  if (existsSync7(file)) {
+    const cur = readFileSync7(file, "utf8");
     if (cur.length > 0 && !cur.endsWith("\n")) prefix = "\n";
   }
   appendFileSync(file, prefix + formatRecord(r) + "\n", "utf8");
@@ -3783,20 +3968,21 @@ function appendRecord(file, r) {
 var init_write = __esm({
   "src/graph/write.ts"() {
     "use strict";
+    init_parse();
   }
 });
 
 // src/cards/hashcache.ts
-import { mkdirSync as mkdirSync3, readFileSync as readFileSync7, statSync as statSync3, writeFileSync as writeFileSync3 } from "node:fs";
-import { join as join6 } from "node:path";
+import { mkdirSync as mkdirSync3, readFileSync as readFileSync8, statSync as statSync3, writeFileSync as writeFileSync3 } from "node:fs";
+import { join as join7 } from "node:path";
 function cacheFor(root) {
   const key = checkoutHash(root);
   let c = caches.get(key);
   if (c) return c;
-  const file = join6(ctxHome(), "hashes", `${key}.json`);
+  const file = join7(ctxHome(), "hashes", `${key}.json`);
   let entries = {};
   try {
-    entries = JSON.parse(readFileSync7(file, "utf8"));
+    entries = JSON.parse(readFileSync8(file, "utf8"));
   } catch {
   }
   c = { file, entries, dirty: false };
@@ -3811,7 +3997,7 @@ function flushHashCaches() {
   for (const c of caches.values()) {
     if (!c.dirty) continue;
     try {
-      mkdirSync3(join6(c.file, ".."), { recursive: true });
+      mkdirSync3(join7(c.file, ".."), { recursive: true });
       writeFileSync3(c.file, JSON.stringify(c.entries), "utf8");
       c.dirty = false;
     } catch {
@@ -3925,6 +4111,86 @@ var init_cards = __esm({
   }
 });
 
+// src/enforce/read-before-edit.ts
+function heldInFull(events, agent) {
+  let lastCompact = -1;
+  if (!agent) events.forEach((e, i) => {
+    if (e.t === "compact") lastCompact = i;
+  });
+  const failed = /* @__PURE__ */ new Set();
+  for (const e of events) if ((e.t === "touch" || e.t === "edit") && e.p.mode === "failed" && e.p.toolUseId) failed.add(e.p.toolUseId);
+  const held = /* @__PURE__ */ new Set();
+  events.forEach((e, i) => {
+    if (i < lastCompact || e.t !== "touch" && e.t !== "edit") return;
+    const t = e.p;
+    if ((t.agent ?? void 0) !== agent) return;
+    if (t.toolUseId && failed.has(t.toolUseId)) return;
+    const whole = t.mode === "full" || t.mode === "write" || t.mode === "edit" || t.mode === "range" && t.range?.[0] === 1 && t.range?.[1] === -1;
+    if (whole) held.add(t.path);
+  });
+  return held;
+}
+function checkEdit(opts) {
+  const { graph, root, config: config2, path } = opts;
+  const state = cardState(graph, root, path);
+  const out = { path, state, missing: [], depCards: [], uncheckedImporters: 0 };
+  const before = readRepoText(root, path);
+  if (before === void 0 || exemptFromCards(path, config2.cardsExclude)) return out;
+  const held = heldInFull(opts.events, opts.agent);
+  const understood = (p) => held.has(p) ? "held" : cardState(graph, root, p).fresh ? "card" : void 0;
+  const hit = state.fresh;
+  if (hit && !held.has(path)) out.byCard = true;
+  if (!hit && !held.has(path)) {
+    out.missing.push({ path, rule: "read-before-edit", why: state.card ? "its card is stale: the file changed since it was written, so read it in full" : "it has no card yet, so read it in full" });
+  }
+  const index = opts.index;
+  if (!index) return out;
+  const deps = [];
+  const changed = opts.after !== void 0 ? changedExports(before, opts.after) : [];
+  if (changed.length) {
+    const importers = callersOf(index, path).filter((p) => !exemptFromCards(p, config2.cardsExclude));
+    const needing = importers.filter((p) => !understood(p));
+    const required2 = needing.slice(0, Math.max(0, config2.enforce.maxImporters));
+    out.uncheckedImporters = needing.length - required2.length;
+    const what = changed[0].length > 70 ? `${changed[0].slice(0, 67)}...` : changed[0];
+    for (const imp of required2) deps.push({ path: imp, why: `imports ${path}, and this edit changes \`${what}\`` });
+    for (const imp of importers) if (understood(imp) === "card" && !out.depCards.includes(imp)) out.depCards.push(imp);
+  }
+  for (const d of deps) {
+    if (exemptFromCards(d.path, config2.cardsExclude)) continue;
+    const u = understood(d.path);
+    if (u === "card") {
+      if (!out.depCards.includes(d.path)) out.depCards.push(d.path);
+      continue;
+    }
+    if (u) continue;
+    if (!out.missing.some((m) => m.path === d.path)) out.missing.push({ path: d.path, rule: "dependencies", why: `${d.why}; it has no fresh card, so read it in full` });
+  }
+  return out;
+}
+function describeMissing(checks, rules) {
+  const lines = [];
+  for (const c of checks) {
+    const missing = c.missing.filter((m) => rules.includes(m.rule));
+    if (!missing.length) continue;
+    lines.push(`Before editing ${c.path}, its context has to be in this agent's context:`);
+    for (const m of missing) lines.push(`  - ${m.path}: ${m.why}`);
+    if (c.uncheckedImporters > 0) lines.push(`  (${c.uncheckedImporters} more importer(s) without cards were not required; consider them before changing the export.)`);
+  }
+  if (!lines.length) return void 0;
+  lines.push('Read those, then make the edit again. After the edit, write or update the file\'s card (MCP tool `card`, or ctx card <path> --text "...") so the next agent starts from it.');
+  return ["Context Graph: read before you edit.", ...lines].join("\n");
+}
+var init_read_before_edit = __esm({
+  "src/enforce/read-before-edit.ts"() {
+    "use strict";
+    init_cards();
+    init_exports();
+    init_imports();
+    init_paths();
+  }
+});
+
 // src/walker/walk.ts
 function walk(graph, pathIn, opts = {}) {
   const resolved = graph.resolve(pathIn);
@@ -3988,9 +4254,6 @@ function dependencyContext(graph, path, imports) {
   }
   return { byImport };
 }
-function carriesContext(ctx, imp) {
-  return ctx.byImport.some((b) => b.path === imp);
-}
 function renderDependencyContext(graph, ctx, opts = {}) {
   if (!ctx.byImport.length) return void 0;
   const maxRules = opts.maxRules ?? 4;
@@ -4013,92 +4276,6 @@ var init_depends = __esm({
     "use strict";
     init_records();
     init_walk();
-  }
-});
-
-// src/enforce/read-before-edit.ts
-function heldInFull(events, agent) {
-  let lastCompact = -1;
-  if (!agent) events.forEach((e, i) => {
-    if (e.t === "compact") lastCompact = i;
-  });
-  const failed = /* @__PURE__ */ new Set();
-  for (const e of events) if ((e.t === "touch" || e.t === "edit") && e.p.mode === "failed" && e.p.toolUseId) failed.add(e.p.toolUseId);
-  const held = /* @__PURE__ */ new Set();
-  events.forEach((e, i) => {
-    if (i < lastCompact || e.t !== "touch" && e.t !== "edit") return;
-    const t = e.p;
-    if ((t.agent ?? void 0) !== agent) return;
-    if (t.toolUseId && failed.has(t.toolUseId)) return;
-    const whole = t.mode === "full" || t.mode === "write" || t.mode === "range" && t.range?.[0] === 1 && t.range?.[1] === -1;
-    if (whole) held.add(t.path);
-  });
-  return held;
-}
-function checkEdit(opts) {
-  const { graph, root, config: config2, path } = opts;
-  const state = cardState(graph, root, path);
-  const out = { path, state, missing: [], depCards: [], uncheckedImporters: 0 };
-  const before = readRepoText(root, path);
-  if (before === void 0 || exemptFromCards(path, config2.cardsExclude)) return out;
-  const held = heldInFull(opts.events, opts.agent);
-  const understood = (p) => held.has(p) ? "held" : cardState(graph, root, p).fresh ? "card" : void 0;
-  const hit = state.fresh;
-  if (!hit && !held.has(path)) {
-    out.missing.push({ path, rule: "read-before-edit", why: state.card ? "its card is stale: the file changed since it was written, so read it in full" : "it has no card yet, so read it in full" });
-  }
-  const index = opts.index;
-  if (!index) return out;
-  const deps = [];
-  const imports = index.imports[path] ?? [];
-  const carried = hit ? dependencyContext(graph, path, imports) : void 0;
-  for (const imp of imports) {
-    if (!hit) deps.push({ path: imp, why: `imported by ${path}` });
-    else if (carried && carriesContext(carried, imp)) deps.push({ path: imp, why: `imported by ${path}, and it carries decisions or rules this file's card does not` });
-  }
-  const changed = opts.after !== void 0 ? changedExports(before, opts.after) : [];
-  if (changed.length) {
-    const importers = callersOf(index, path).filter((p) => !exemptFromCards(p, config2.cardsExclude));
-    const needing = importers.filter((p) => !understood(p));
-    const required2 = needing.slice(0, Math.max(0, config2.enforce.maxImporters));
-    out.uncheckedImporters = needing.length - required2.length;
-    const what = changed[0].length > 70 ? `${changed[0].slice(0, 67)}...` : changed[0];
-    for (const imp of required2) deps.push({ path: imp, why: `imports ${path}, and this edit changes \`${what}\`` });
-    for (const imp of importers) if (understood(imp) === "card" && !out.depCards.includes(imp)) out.depCards.push(imp);
-  }
-  for (const d of deps) {
-    if (exemptFromCards(d.path, config2.cardsExclude)) continue;
-    const u = understood(d.path);
-    if (u === "card") {
-      if (!out.depCards.includes(d.path)) out.depCards.push(d.path);
-      continue;
-    }
-    if (u) continue;
-    if (!out.missing.some((m) => m.path === d.path)) out.missing.push({ path: d.path, rule: "dependencies", why: `${d.why}; it has no fresh card, so read it in full` });
-  }
-  return out;
-}
-function describeMissing(checks, rules) {
-  const lines = [];
-  for (const c of checks) {
-    const missing = c.missing.filter((m) => rules.includes(m.rule));
-    if (!missing.length) continue;
-    lines.push(`Before editing ${c.path}, its context has to be in this agent's context:`);
-    for (const m of missing) lines.push(`  - ${m.path}: ${m.why}`);
-    if (c.uncheckedImporters > 0) lines.push(`  (${c.uncheckedImporters} more importer(s) without cards were not required; consider them before changing the export.)`);
-  }
-  if (!lines.length) return void 0;
-  lines.push('Read those, then make the edit again. After the edit, write or update the file\'s card (MCP tool `card`, or ctx card <path> --text "...") so the next agent starts from it.');
-  return ["Context Graph: read before you edit.", ...lines].join("\n");
-}
-var init_read_before_edit = __esm({
-  "src/enforce/read-before-edit.ts"() {
-    "use strict";
-    init_cards();
-    init_exports();
-    init_imports();
-    init_paths();
-    init_depends();
   }
 });
 
@@ -4134,13 +4311,16 @@ function computeCoverage(events, walk2, callers, sliceInjected) {
   const delegated = /* @__PURE__ */ new Set();
   let lastDirectTouchOfPath = -1;
   let lastCompact = -1;
+  const failed = /* @__PURE__ */ new Set();
+  for (const e of events) if ((e.t === "touch" || e.t === "edit") && e.p.mode === "failed" && e.p.toolUseId) failed.add(e.p.toolUseId);
   events.forEach((e, i) => {
     if (e.t === "compact") {
       lastCompact = i;
       return;
     }
     if (e.t !== "touch" && e.t !== "edit") return;
-    const p = e.p;
+    let p = e.p;
+    if (p.toolUseId && p.mode !== "failed" && failed.has(p.toolUseId)) p = { ...p, mode: "failed" };
     const mode2 = p.origin === "subagent" ? "delegated" : p.mode;
     if (p.origin === "subagent") delegated.add(p.path);
     const prev = loaded[p.path];
@@ -4179,8 +4359,8 @@ var init_coverage = __esm({
 
 // src/observe/session.ts
 import { execFileSync as execFileSync2 } from "node:child_process";
-import { existsSync as existsSync7, readFileSync as readFileSync8, readdirSync as readdirSync2, statSync as statSync4 } from "node:fs";
-import { join as join7 } from "node:path";
+import { existsSync as existsSync8, readFileSync as readFileSync9, readdirSync as readdirSync2, statSync as statSync4 } from "node:fs";
+import { join as join8 } from "node:path";
 function ancestorPids(from = process.pid, depth = 5) {
   const out = [];
   let pid = from;
@@ -4200,17 +4380,17 @@ function ancestorPids(from = process.pid, depth = 5) {
 function resolveSession(root, fallback, opts = {}) {
   const env = process.env.CLAUDE_SESSION_ID ?? process.env.CTX_SESSION;
   if (env) return env;
-  const stateDir = opts.stateDir ?? join7(ctxHome(), "state", repoHash(root));
-  if (!existsSync7(stateDir)) return fallback;
+  const stateDir = opts.stateDir ?? join8(ctxHome(), "state", repoHash(root));
+  if (!existsSync8(stateDir)) return fallback;
   const mine = new Set(opts.ancestors ?? ancestorPids());
   const now = opts.now ?? Date.now();
   const recentMs = opts.recentMs ?? 2 * 36e5;
   let newest;
   for (const f of readdirSync2(stateDir).filter((x) => x.endsWith(".json"))) {
-    const file = join7(stateDir, f);
+    const file = join8(stateDir, f);
     let data;
     try {
-      data = JSON.parse(readFileSync8(file, "utf8"));
+      data = JSON.parse(readFileSync9(file, "utf8"));
     } catch {
       continue;
     }
@@ -4230,8 +4410,9 @@ var init_session = __esm({
 });
 
 // src/observe/store.ts
-import { appendFileSync as appendFileSync2, existsSync as existsSync8, mkdirSync as mkdirSync4, readdirSync as readdirSync3, readFileSync as readFileSync9, renameSync, statSync as statSync5, writeFileSync as writeFileSync4 } from "node:fs";
-import { join as join8 } from "node:path";
+import { appendFileSync as appendFileSync2, closeSync, existsSync as existsSync9, mkdirSync as mkdirSync4, openSync, readdirSync as readdirSync3, readFileSync as readFileSync10, readSync, renameSync, statSync as statSync5, unlinkSync, writeFileSync as writeFileSync4 } from "node:fs";
+import { join as join9 } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 function mergeState(base, mine, theirs) {
   const out = { ...theirs };
   for (const key of /* @__PURE__ */ new Set([...Object.keys(base), ...Object.keys(mine)])) {
@@ -4255,42 +4436,241 @@ function mergeState(base, mine, theirs) {
 function sanitize(s) {
   return s.replace(/[^A-Za-z0-9_.-]/g, "_");
 }
-var ObservationStore, SessionState, same, isRecord;
+function firstReport(session, message) {
+  const dir = join9(ctxHome(), "hook-errors");
+  const file = join9(dir, `${sanitize(session || "unknown")}.json`);
+  const key = message.replace(/\d+/g, "#").slice(0, 300);
+  let seen = [];
+  try {
+    seen = JSON.parse(readFileSync10(file, "utf8"));
+  } catch {
+    seen = [];
+  }
+  if (seen.includes(key)) return false;
+  try {
+    mkdirSync4(dir, { recursive: true });
+    writeFileSync4(file, JSON.stringify([...seen, key]), "utf8");
+  } catch {
+  }
+  return true;
+}
+function maxLogBytes() {
+  const n = Number(process.env.CTX_OBSERVATION_MAX_BYTES);
+  return Number.isFinite(n) && n > 0 ? n : DEFAULT_MAX_LOG_BYTES;
+}
+function eachLine(file, fn, start = 0, end = Infinity) {
+  let fd;
+  try {
+    fd = openSync(file, "r");
+  } catch {
+    return;
+  }
+  try {
+    const buf = Buffer.alloc(1 << 20);
+    const dec = new StringDecoder("utf8");
+    let pos = start;
+    let rest = "";
+    for (; ; ) {
+      const want = Math.min(buf.length, end - pos);
+      if (want <= 0) break;
+      const n = readSync(fd, buf, 0, want, pos);
+      if (n <= 0) break;
+      pos += n;
+      const lines = (rest + dec.write(buf.subarray(0, n))).split("\n");
+      rest = lines.pop() ?? "";
+      for (const l of lines) if (l.trim()) fn(l);
+    }
+    rest += dec.end();
+    if (rest.trim()) fn(rest);
+  } finally {
+    closeSync(fd);
+  }
+}
+function compactStream(source, emit) {
+  const failed = /* @__PURE__ */ new Set();
+  let lastCompact = -1;
+  let findingsTotal = 0;
+  let i = 0;
+  source((e) => {
+    if (e.t === "compact") lastCompact = i;
+    if (e.t === "finding") findingsTotal++;
+    if ((e.t === "touch" || e.t === "edit") && e.p.mode === "failed" && e.p.toolUseId) failed.add(e.p.toolUseId);
+    i++;
+  });
+  const shape = (e, at) => {
+    if (e.t === "touch" || e.t === "edit") {
+      let t = e.p;
+      if (t.toolUseId && failed.has(t.toolUseId)) {
+        const { toolUseId: _gone, ...rest } = t;
+        t = { ...rest, mode: "failed" };
+        e = { ...e, p: t };
+      }
+      return { e, key: [e.t, t.agent ?? "", t.origin, t.path, t.mode, t.range?.join(":") ?? "", at > lastCompact ? "after" : "before"].join("|") };
+    }
+    if (e.t === "compact") return { e, key: "compact" };
+    if (e.t === "coverage") return { e, key: `coverage|${e.p.path}` };
+    if (e.t === "slice" || e.t === "card" || e.t === "history") {
+      const p = e.p;
+      return { e: { ...e, p: { ...p, rendered: "" } }, key: `${e.t}|${p.path ?? ""}|${p.module ?? ""}` };
+    }
+    return { e };
+  };
+  const last = /* @__PURE__ */ new Map();
+  i = 0;
+  source((e) => {
+    const { key } = shape(e, i);
+    if (key !== void 0) last.set(key, i);
+    i++;
+  });
+  i = 0;
+  let findings = 0;
+  source((raw) => {
+    const at = i++;
+    const { key, e } = shape(raw, at);
+    if (key !== void 0) {
+      if (last.get(key) === at) emit(e);
+      return;
+    }
+    if (e.t === "finding" && ++findings <= findingsTotal - FINDINGS_KEPT) return;
+    emit(e);
+  });
+}
+var DEFAULT_MAX_LOG_BYTES, FINDINGS_KEPT, ObservationStore, SessionState, same, isRecord;
 var init_store = __esm({
   "src/observe/store.ts"() {
     "use strict";
     init_paths();
+    DEFAULT_MAX_LOG_BYTES = 32 * 1024 * 1024;
+    FINDINGS_KEPT = 500;
     ObservationStore = class {
       constructor(root, session) {
         this.root = root;
         this.session = session;
-        this.dir = join8(ctxHome(), "observations", repoHash(root));
-        this.file = join8(this.dir, `${sanitize(session)}.jsonl`);
+        this.dir = join9(ctxHome(), "observations", repoHash(root));
+        this.file = join9(this.dir, `${sanitize(session)}.jsonl`);
       }
       dir;
       file;
       append(env) {
         mkdirSync4(this.dir, { recursive: true });
         appendFileSync2(this.file, JSON.stringify(env) + "\n", "utf8");
+        let size = 0;
+        try {
+          size = statSync5(this.file).size;
+        } catch {
+          return;
+        }
+        if (size > maxLogBytes()) this.compact();
       }
       readAll() {
-        if (!existsSync8(this.file)) return [];
         const out = [];
-        for (const line of readFileSync9(this.file, "utf8").split("\n")) {
-          if (!line.trim()) continue;
+        eachLine(this.file, (line) => {
           try {
             out.push(JSON.parse(line));
           } catch {
           }
-        }
+        });
         return out;
       }
+      /**
+       * Rewrites the log as what readers still need, in order: each distinct touch or edit once (its last
+       * occurrence, so the strongest mode per path and the last direct read stay where they were), the last
+       * compaction, the session and decision events, the last coverage record and injection per path without
+       * its rendered text, and the latest findings. One hook compacts at a time; lines appended while it runs
+       * are carried over before the rename.
+       */
+      compact() {
+        const lock = `${this.file}.compacting`;
+        let fd;
+        try {
+          fd = openSync(lock, "wx");
+        } catch {
+          try {
+            if (Date.now() - statSync5(lock).mtimeMs > 6e4) unlinkSync(lock);
+          } catch {
+          }
+          return;
+        }
+        try {
+          let end = 0;
+          try {
+            end = statSync5(this.file).size;
+          } catch {
+            return;
+          }
+          const tmp = `${this.file}.${process.pid}.tmp`;
+          writeFileSync4(tmp, "", "utf8");
+          let batch = [];
+          const flush = () => {
+            if (batch.length) {
+              appendFileSync2(tmp, batch.join(""), "utf8");
+              batch = [];
+            }
+          };
+          compactStream((fn) => eachLine(this.file, (line) => {
+            try {
+              fn(JSON.parse(line));
+            } catch {
+            }
+          }, 0, end), (e) => {
+            batch.push(JSON.stringify(e) + "\n");
+            if (batch.length >= 2e3) flush();
+          });
+          flush();
+          const now = statSync5(this.file).size;
+          if (now > end) {
+            const tail = [];
+            eachLine(this.file, (l) => tail.push(l), end);
+            if (tail.length) appendFileSync2(tmp, tail.map((l) => l + "\n").join(""), "utf8");
+          }
+          renameSync(tmp, this.file);
+        } finally {
+          closeSync(fd);
+          try {
+            unlinkSync(lock);
+          } catch {
+          }
+        }
+      }
+      /** This session's running cost counters (TOK-5), beside its log; compaction never touches them. */
+      get costFile() {
+        return this.file.replace(/\.jsonl$/, ".cost.json");
+      }
+      /**
+       * Adds to one of the session's cost counters: what Context Graph put in an agent's context, the steps it
+       * asked an agent to take, and the reads a card saved. Kept apart from the log so `ctx status` reads a few
+       * numbers per session, and so they survive compaction.
+       */
+      count(key, tokens = 0, n = 1) {
+        try {
+          mkdirSync4(this.dir, { recursive: true });
+          let now = {};
+          try {
+            now = JSON.parse(readFileSync10(this.costFile, "utf8"));
+          } catch {
+            now = {};
+          }
+          const c = now[key] ?? { n: 0, tokens: 0 };
+          now[key] = { n: c.n + n, tokens: c.tokens + tokens };
+          const tmp = `${this.costFile}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+          writeFileSync4(tmp, JSON.stringify(now), "utf8");
+          renameSync(tmp, this.costFile);
+        } catch {
+        }
+      }
+      costs() {
+        try {
+          return JSON.parse(readFileSync10(this.costFile, "utf8"));
+        } catch {
+          return {};
+        }
+      }
       static sessions(root) {
-        const dir = join8(ctxHome(), "observations", repoHash(root));
-        if (!existsSync8(dir)) return [];
+        const dir = join9(ctxHome(), "observations", repoHash(root));
+        if (!existsSync9(dir)) return [];
         return readdirSync3(dir).filter((f) => f.endsWith(".jsonl")).map((f) => {
-          const st = statSync5(join8(dir, f));
-          return { session: f.replace(/\.jsonl$/, ""), file: join8(dir, f), mtime: st.mtime, size: st.size };
+          const st = statSync5(join9(dir, f));
+          return { session: f.replace(/\.jsonl$/, ""), file: join9(dir, f), mtime: st.mtime, size: st.size };
         }).sort((a, b) => b.mtime.getTime() - a.mtime.getTime());
       }
     };
@@ -4299,13 +4679,13 @@ var init_store = __esm({
         this.root = root;
         this.session = session;
         this.agent = agent;
-        const dir = join8(ctxHome(), "state", repoHash(root));
-        this.file = join8(dir, `${sanitize(session)}${agent ? `@${sanitize(agent)}` : ""}.json`);
+        const dir = join9(ctxHome(), "state", repoHash(root));
+        this.file = join9(dir, `${sanitize(session)}${agent ? `@${sanitize(agent)}` : ""}.json`);
         this.data = { pending: {}, blocks: 0, lastPendingKey: "", arm: "on", delegations: {} };
         const load = (file) => {
-          if (!existsSync8(file)) return void 0;
+          if (!existsSync9(file)) return void 0;
           try {
-            return JSON.parse(readFileSync9(file, "utf8"));
+            return JSON.parse(readFileSync10(file, "utf8"));
           } catch {
             return void 0;
           }
@@ -4313,7 +4693,7 @@ var init_store = __esm({
         const own = load(this.file);
         if (own) this.data = { ...this.data, ...own };
         else if (agent) {
-          const main2 = load(join8(dir, `${sanitize(session)}.json`));
+          const main2 = load(join9(dir, `${sanitize(session)}.json`));
           if (main2?.armSet) {
             this.data.arm = main2.arm ?? "on";
             this.data.armSet = true;
@@ -4333,10 +4713,10 @@ var init_store = __esm({
        * no hook ever reads half of it.
        */
       save() {
-        mkdirSync4(join8(this.file, ".."), { recursive: true });
+        mkdirSync4(join9(this.file, ".."), { recursive: true });
         let now = {};
         try {
-          now = JSON.parse(readFileSync9(this.file, "utf8"));
+          now = JSON.parse(readFileSync10(this.file, "utf8"));
         } catch {
           now = {};
         }
@@ -4366,6 +4746,9 @@ function activeFirst(graph, ids) {
   const active = ids.filter((id) => graph.constraints.get(id)?.mode !== "G?");
   const proposed = ids.length - active.length;
   return [...active.slice(0, 6), ...active.length > 6 ? [`+${active.length - 6} more`] : [], ...proposed ? [`+${proposed} proposed`] : []].join(", ");
+}
+function oneToken(s) {
+  return s.trim().replace(/\s+/g, "-");
 }
 function idNumber(id) {
   return Number(/(\d+)$/.exec(id)?.[1] ?? 0);
@@ -4498,7 +4881,7 @@ var init_recorder = __esm({
        * fires is the difference between a prompt and an interruption.
        */
       nudge(opts = {}) {
-        const pending = this.pending();
+        const pending = opts.decisions === false ? [] : this.pending();
         const cards = opts.cards ? this.cardsOwed() : [];
         if (!pending.length && !cards.length) return void 0;
         const key = [...pending.map((p) => p.path).sort(), "|cards|", ...cards].join("|");
@@ -4510,7 +4893,7 @@ var init_recorder = __esm({
           out.push(
             `Context Graph: ${pending.length === 1 ? "a file you edited carries rules" : `${pending.length} files you edited carry rules`} and owes a decision.`,
             ...pending.map((p) => `  ${p.path}${p.symbol ? `#${p.symbol}` : ""}  [${activeFirst(this.graph, p.constraints)}]`),
-            "Record it now with the `record` tool (node, serves, text = why) while the reason is fresh. The turn will otherwise stop to ask."
+            opts.background ? "The card writer drafts what it can from the diff and the commits; record any it can't tell, above all a rule you deliberately broke (overrides), with the `record` tool (node, serves, text = why). Nothing is held: this is asked once." : "Record it now with the `record` tool (node, serves, text = why) while the reason is fresh. The turn will otherwise stop to ask."
           );
         }
         if (cards.length) out.push(cardAsk(cards));
@@ -4525,10 +4908,16 @@ var init_recorder = __esm({
       record(input) {
         const g = this.graph;
         const warnings = [];
-        const node = g.resolve(input.node);
+        const node = g.resolve(input.node.trim());
+        if (!node || node === "." || node === "_") {
+          const k = g.constraints.get(input.serves.trim());
+          throw new RecordError(`node is empty: name the file, the module (L:\u2026) or the concept (C:\u2026) the decision is about, not the repository root.${k ? ` For a decision about the whole repository, record it on the module ${input.serves.trim()} is attached to: ${k.attachedTo}.` : ""}`);
+        }
+        if (/\s/.test(node)) throw new RecordError(`node "${node}" contains a space, which the decisions file can't hold; name a file without spaces, or its module (L:\u2026)`);
+        if (/\s/.test(input.serves.trim())) throw new RecordError(`serves "${input.serves}" contains a space; give one constraint or concept id`);
         const w = isPathId(node) ? walk(g, node) : void 0;
         const applicable = w?.applicable ?? [];
-        let serves = input.serves;
+        let serves = input.serves.trim();
         if (!g.targetExists(serves) && g.targetExists(`C:${serves}`)) serves = `C:${serves}`;
         if (!g.targetExists(serves)) {
           throw new RecordError(`-> target ${input.serves} does not exist as a constraint or concept`, applicable);
@@ -4546,9 +4935,9 @@ var init_recorder = __esm({
           kind: "D",
           id: g.nextDecisionId(),
           date: input.date ?? today(),
-          who: input.who,
+          who: oneToken(input.who) || "unknown",
           sha: "-",
-          branch: input.branch,
+          branch: oneToken(input.branch) || "detached",
           node,
           serves,
           text: input.text.replace(/\s+/g, " ").trim(),
@@ -4556,6 +4945,8 @@ var init_recorder = __esm({
         };
         if (overrides) decision.overrides = overrides;
         if (!decision.text) throw new RecordError("decision text is required", applicable);
+        const problem = roundTripProblem(decision);
+        if (problem) throw new RecordError(`this decision can't be written so it reads back the same: ${problem}. Reword the text (it must not start with "!") or name the node differently`, applicable);
         appendRecord(g.decisionsFile, decision);
         g.addDecision(decision);
         let proposedEdge;
@@ -4618,7 +5009,7 @@ var init_recorder = __esm({
           this.state.save();
           return { block: false, gaveUp, cardsUnwritten };
         }
-        const out = [`Context Graph is asking for ${pending.length && cards.length ? "decisions and cards" : pending.length ? "a decision" : "file cards"} before this turn ends. This is the demand working, not a failure.`];
+        const out = [`Context Graph is asking for ${pending.length && cards.length ? "decisions and cards" : pending.length ? "a decision" : "file cards"} before ${opts.background ? "you hand back" : "this turn ends"}. This is the demand working, not a failure.`];
         if (pending.length) {
           const proposedOnly = pending.every((p) => p.constraints.every((id) => this.graph.constraints.get(id)?.mode === "G?"));
           out.push(
@@ -4637,17 +5028,17 @@ var init_recorder = __esm({
 });
 
 // src/util/root.ts
-import { existsSync as existsSync9, readFileSync as readFileSync10 } from "node:fs";
-import { dirname as dirname3, join as join9, resolve as resolve5 } from "node:path";
+import { existsSync as existsSync10, readFileSync as readFileSync11 } from "node:fs";
+import { dirname as dirname3, join as join10, resolve as resolve5 } from "node:path";
 import { fileURLToPath } from "node:url";
 function packageRoot(from = fileURLToPath(import.meta.url)) {
   if (cached) return cached;
   let dir = dirname3(from);
   for (; ; ) {
-    const pkg = join9(dir, "package.json");
-    if (existsSync9(pkg)) {
+    const pkg = join10(dir, "package.json");
+    if (existsSync10(pkg)) {
       try {
-        const j = JSON.parse(readFileSync10(pkg, "utf8"));
+        const j = JSON.parse(readFileSync11(pkg, "utf8"));
         if (j.contextGraph) {
           cached = dir;
           return dir;
@@ -4915,13 +5306,13 @@ var init_slice = __esm({
 });
 
 // src/overlay/client.ts
-import { existsSync as existsSync10, readFileSync as readFileSync11 } from "node:fs";
-import { join as join10 } from "node:path";
+import { existsSync as existsSync11, readFileSync as readFileSync12 } from "node:fs";
+import { join as join11 } from "node:path";
 function localServer() {
-  const f = join10(ctxHome(), "serve.json");
-  if (!existsSync10(f)) return void 0;
+  const f = join11(ctxHome(), "serve.json");
+  if (!existsSync11(f)) return void 0;
   try {
-    const j = JSON.parse(readFileSync11(f, "utf8"));
+    const j = JSON.parse(readFileSync12(f, "utf8"));
     if (j.port && j.pid && alive(j.pid)) return j;
   } catch {
   }
@@ -5085,7 +5476,7 @@ var init_chunker = __esm({
 });
 
 // src/embed/provider.ts
-import { join as join11 } from "node:path";
+import { join as join12 } from "node:path";
 function makeProvider(cfg) {
   const spec = cfg.provider;
   if (spec === "minilm") return onnx(MINILM, spec);
@@ -5107,7 +5498,7 @@ function onnx(model2, id) {
         } catch {
           throw new Error("in-process embeddings need the @huggingface/transformers package; install it next to ctx (npm i -g @huggingface/transformers, about 350MB), or choose local:<model> or openai:<model> in [embed] provider");
         }
-        mod.env.cacheDir = join11(ctxHome(), "models");
+        mod.env.cacheDir = join12(ctxHome(), "models");
         mod.env.allowLocalModels = true;
         const pipe2 = await mod.pipeline("feature-extraction", model2, { dtype: "q8" });
         return pipe2;
@@ -5276,15 +5667,15 @@ var init_store2 = __esm({
 
 // src/embed/index.ts
 import { createHash as createHash3 } from "node:crypto";
-import { existsSync as existsSync11, readFileSync as readFileSync12 } from "node:fs";
-import { join as join12 } from "node:path";
+import { existsSync as existsSync12, readFileSync as readFileSync13 } from "node:fs";
+import { join as join13 } from "node:path";
 function storeFile(root, providerId) {
   const safe = providerId.replace(/[^A-Za-z0-9_.-]/g, "_");
-  return join12(ctxHome(), "embed", `${repoHash(root)}.${safe}.sqlite`);
+  return join13(ctxHome(), "embed", `${repoHash(root)}.${safe}.sqlite`);
 }
 function openStore(ctx) {
   const f = storeFile(ctx.root, ctx.config.embed.provider);
-  return existsSync11(f) ? new SqliteVectorStore(f) : void 0;
+  return existsSync12(f) ? new SqliteVectorStore(f) : void 0;
 }
 async function buildEmbedIndex(ctx, opts = {}) {
   const log = opts.log ?? (() => void 0);
@@ -5363,7 +5754,7 @@ ${chunk.text}` : chunk.text });
     if (!isCode && !isDoc) continue;
     let content;
     try {
-      content = readFileSync12(toAbsolute(ctx.root, f), "utf8");
+      content = readFileSync13(toAbsolute(ctx.root, f), "utf8");
     } catch {
       continue;
     }
@@ -5467,139 +5858,6 @@ var init_hints = __esm({
     init_paths();
     init_embed();
     init_provider();
-  }
-});
-
-// src/tool-adapters/code-kit.ts
-import { spawnSync } from "node:child_process";
-import { existsSync as existsSync12, readFileSync as readFileSync13 } from "node:fs";
-import { homedir as homedir2 } from "node:os";
-import { join as join13 } from "node:path";
-function codeKitCli() {
-  if (cli !== void 0) return cli;
-  cli = null;
-  const env = process.env.CODE_KIT_CLI;
-  if (env && existsSync12(env)) return cli = env;
-  const registry2 = join13(process.env.CLAUDE_CONFIG_DIR ?? join13(homedir2(), ".claude"), "plugins", "installed_plugins.json");
-  try {
-    const plugins = JSON.parse(readFileSync13(registry2, "utf8")).plugins ?? {};
-    const installs = Object.entries(plugins).filter(([k]) => k.startsWith("code-kit@")).flatMap(([, v]) => v);
-    installs.sort((a, b) => (b.lastUpdated ?? "").localeCompare(a.lastUpdated ?? ""));
-    for (const i of installs) {
-      const bin = i.installPath ? join13(i.installPath, "bin", "code-kit.mjs") : "";
-      if (bin && existsSync12(bin)) return cli = bin;
-    }
-  } catch {
-  }
-  return cli;
-}
-function traceFile(root, path) {
-  const key = `${root}\0${path}`;
-  if (traces.has(key)) return traces.get(key);
-  const bin = codeKitCli();
-  let trace = null;
-  if (bin) {
-    const r = spawnSync(process.execPath, [bin, "trace", path, "--json"], { cwd: root, encoding: "utf8", timeout: 3e3 });
-    if (r.status === 0) {
-      try {
-        trace = JSON.parse(r.stdout);
-      } catch {
-        trace = null;
-      }
-    }
-  }
-  traces.set(key, trace);
-  return trace;
-}
-var cli, traces, codeKitAdapter;
-var init_code_kit = __esm({
-  "src/tool-adapters/code-kit.ts"() {
-    "use strict";
-    traces = /* @__PURE__ */ new Map();
-    codeKitAdapter = {
-      name: "code-kit",
-      detect: (root) => existsSync12(join13(root, ".claude", "code-kit.json")),
-      fileFacts(root, path) {
-        const t = traceFile(root, path);
-        if (!t) return void 0;
-        const lines = [];
-        for (const r of t.requirements.slice(0, 3)) lines.push(`spec  ${r.id} ${r.title}  (${r.spec}${r.stories.length ? `; ${r.stories.join(", ")}` : ""})`);
-        if (t.requirements.length > 3) lines.push(`spec  and ${t.requirements.length - 3} more: code-kit trace ${path}`);
-        const owner = t.lane ? `lane ${t.lane.name} (${t.lane.agent})` : t.owner ? `owner ${t.owner}` : "no owner: nobody may write it";
-        const layer = t.layer ? `; layer ${t.layer.name}, may import ${t.layer.mayImport.length ? t.layer.mayImport.join(", ") : "only itself"}${t.layer.denyPackages.length ? `, never ${t.layer.denyPackages.join(", ")}` : ""}` : "";
-        lines.push(`code-kit  ${owner}${layer}`);
-        return { lines, requirements: t.requirements.map((r) => r.id) };
-      },
-      // code-kit protects .ctx/config.toml under its approval "ctx": the person's change is approved in its
-      // log, marked as made in Context Graph's pane when it was.
-      recordPersonsChange(root, change) {
-        const bin = codeKitCli();
-        if (!bin || change.file !== ".ctx/config.toml") return [];
-        const r = spawnSync(
-          process.execPath,
-          [bin, "approve", "ctx", "--reason", change.reason, ...change.via === "pane" ? ["--via", "context-graph"] : []],
-          { cwd: root, encoding: "utf8", timeout: 1e4 }
-        );
-        return r.status === 0 ? ["code-kit's approval log keeps it as your change when it's committed."] : [];
-      },
-      // code-kit's harness pauses background agents at harness.background.pauseAtPercent (80 unless set).
-      pauseAtPercent(root) {
-        try {
-          const c = JSON.parse(readFileSync13(join13(root, ".claude", "code-kit.json"), "utf8"));
-          const v = c.harness?.background?.pauseAtPercent;
-          return typeof v === "number" && v > 0 && v <= 100 ? v : 80;
-        } catch {
-          return void 0;
-        }
-      },
-      // The person paused code-kit's lead loop (its band's Pause): the card writer and curator wait too.
-      backgroundPaused(root) {
-        const bin = codeKitCli();
-        if (!bin) return false;
-        const r = spawnSync(process.execPath, [bin, "loop", "--json"], { cwd: root, encoding: "utf8", timeout: 3e3 });
-        if (r.status !== 0) return false;
-        try {
-          return JSON.parse(r.stdout).paused === true;
-        } catch {
-          return false;
-        }
-      },
-      protectedBranches(root) {
-        try {
-          const c = JSON.parse(readFileSync13(join13(root, ".claude", "code-kit.json"), "utf8"));
-          return c.branches?.protected ?? ["main", "master"];
-        } catch {
-          return ["main", "master"];
-        }
-      },
-      sessionNote: () => "code-kit is active here: file cards and slices carry the spec requirement a file delivers, its lane, and its layer rules. code-kit refuses writes outside a lane or across a layer; ctx records the why."
-    };
-  }
-});
-
-// src/tool-adapters/index.ts
-function toolAdapters(root) {
-  return TOOL_ADAPTERS.filter((a) => a.detect(root));
-}
-function factsFor(root, path) {
-  const out = { lines: [], requirements: [] };
-  for (const a of toolAdapters(root)) {
-    const f = a.fileFacts(root, path);
-    if (!f) continue;
-    out.lines.push(...f.lines);
-    for (const r of f.requirements) if (!out.requirements.includes(r)) out.requirements.push(r);
-  }
-  return out;
-}
-function toolProtectedBranches(root) {
-  return [...new Set(toolAdapters(root).flatMap((a) => a.protectedBranches?.(root) ?? []))];
-}
-var TOOL_ADAPTERS;
-var init_tool_adapters = __esm({
-  "src/tool-adapters/index.ts"() {
-    "use strict";
-    init_code_kit();
-    TOOL_ADAPTERS = [codeKitAdapter];
   }
 });
 
@@ -5984,15 +6242,27 @@ import { createHash as createHash4 } from "node:crypto";
 import { existsSync as existsSync14, readFileSync as readFileSync15, statSync as statSync6 } from "node:fs";
 import { join as join16, resolve as resolve8 } from "node:path";
 async function runHook(input, profile) {
-  const out = await handleHook(input, profile);
-  return out.stdout ? { ...out, stdout: localiseCommands(out.stdout) } : out;
+  const notes = [];
+  const side = {};
+  const out = await handleHook(input, profile, notes, side);
+  const done = out.stdout ? { ...out, stdout: localiseCommands(out.stdout) } : out;
+  if (done.stdout) {
+    const key = INJECT_KEY[input.hook_event_name];
+    if (key) side.store?.count(key, estimateTokens(done.stdout));
+  }
+  return notes.length ? { ...done, stderr: notes.join("\n") + "\n" } : done;
 }
-async function handleHook(input, profile) {
+async function handleHook(input, profile, notes, side) {
   const ctx = openRepo({ cwd: input.cwd });
   const root = ctx.root;
   const session = input.session_id || "unknown";
+  const unparsed = (ctx.graph?.loadFindings ?? []).filter((f) => f.rule === "parse");
+  if (unparsed.length && firstReport(session, "graph lines skipped")) {
+    notes.push(`ctx: ${unparsed.length === 1 ? "a line" : `${unparsed.length} lines`} in the graph files can't be read and ${unparsed.length === 1 ? "is" : "are"} skipped until fixed or removed (ctx check lists them). First: ${unparsed[0].message}`);
+  }
   const meta = { session, who: `${gitPerson(root)}/${profile.agent}`, branch: currentBranch(root), harness: profile.id };
   const store = new ObservationStore(root, session);
+  side.store = store;
   const agent = input.agent_id || void 0;
   const state = new SessionState(root, session, agent);
   decideArm(ctx, state);
@@ -6012,6 +6282,7 @@ async function handleHook(input, profile) {
     readFile: (p) => readRepoFile(root, p)
   };
   const isShell = (tool) => tool === "Bash" || tool === "exec_command" || tool === "shell";
+  const ignored = (0, import_picomatch4.default)(ctx.config.ignore, { dot: true });
   const followShell = (command, response) => {
     const said = /Shell cwd was reset to (\S+)/.exec(typeof response === "string" ? response : JSON.stringify(response ?? ""));
     const next = said ? said[1].replace(/[",\\]+$/, "") : parseShell(command, shellCwd, input.cwd).cwd;
@@ -6050,12 +6321,13 @@ async function handleHook(input, profile) {
     for (const warning of s.warnings) store.append(envelope("finding", meta, { rule: "slice-budget", message: warning, path }));
     return { text: s.text, walk: w };
   };
-  const turnEnd = (s) => {
+  const turnEnd = (s, handback) => {
     if (!injecting || !ctx.graph) return void 0;
     const recorder = new Recorder(ctx.graph, s, root);
     recorder.dropProvisional();
     const cards = ctx.config.enforce.cards;
-    if (!ctx.config.demand) {
+    const demand = ctx.config.demand;
+    if (demand === "off") {
       for (const p of recorder.pending()) store.append(envelope("finding", meta, { rule: "no-decision", message: `${p.path} edited under ${p.constraints.length} rule(s) with no decision recorded`, path: p.path }));
       s.data.pending = {};
       s.save();
@@ -6065,7 +6337,9 @@ async function handleHook(input, profile) {
       s.data.cardsOwed = {};
       s.save();
     }
-    const verdict = recorder.stopDecision({ maxBlocks: ctx.config.maxBlocks, who: meta.who, branch: meta.branch, decisions: ctx.config.demand, cards: cards === "block", ...input.stop_hook_active !== void 0 ? { stopHookActive: input.stop_hook_active } : {} });
+    const decisions = demand === "block" || demand === "background" && handback;
+    const verdict = recorder.stopDecision({ maxBlocks: ctx.config.maxBlocks, who: meta.who, branch: meta.branch, decisions, cards: cards === "block", background: demand === "background", ...input.stop_hook_active !== void 0 ? { stopHookActive: input.stop_hook_active } : {} });
+    if (verdict.block) store.count("step:block");
     for (const d of verdict.gaveUp) {
       store.append(envelope("decision", meta, d));
       store.append(envelope("finding", meta, { rule: "no-decision", message: `${d.node}: ${d.text}`, path: d.node }));
@@ -6104,7 +6378,7 @@ async function handleHook(input, profile) {
   if (event === "SubagentStart" || event === "SubagentStop") {
     const kind = event === "SubagentStart" ? "subagent-start" : "subagent-stop";
     if (kind === "subagent-stop" && agent) {
-      const verdict = turnEnd(state);
+      const verdict = turnEnd(state, true);
       if (verdict) return verdict;
     }
     const payload = { kind, cwd: input.cwd, arm: state.data.arm };
@@ -6145,11 +6419,16 @@ ${sessionContext(ctx, injecting, false)}` : void 0;
     const recorder = new Recorder(g, state);
     const slices = announce ? [announce] : [];
     const agentCards = ctx.config.enforce.cards === "block" || ctx.config.enforce.cards === "nudge";
-    const owed = ctx.config.demand || agentCards ? recorder.nudge({ cards: agentCards }) : void 0;
+    const askDecisions = ctx.config.demand === "block" || ctx.config.demand === "background" && state.data.askAfterCommit === true;
+    const owed = askDecisions || agentCards ? recorder.nudge({ cards: agentCards, decisions: askDecisions, background: ctx.config.demand === "background" }) : void 0;
     if (owed) slices.push(owed);
+    if (state.data.askAfterCommit) {
+      state.data.askAfterCommit = false;
+      state.save();
+    }
     const intent = intentOf(ti);
     const announced = new Set(state.data.modulesAnnounced ?? []);
-    const targets = profile.preEditTargets(tool, ti, tc).slice(0, 3).filter((t) => !t.path.startsWith("/") && t.path !== ".");
+    const targets = profile.preEditTargets(tool, ti, tc).slice(0, 3).filter((t) => !t.path.startsWith("/") && t.path !== "." && !ignored(t.path));
     if ((profile.isEditTool(tool) || isShell(tool)) && targets.length) {
       const e = ctx.config.enforce;
       const modeOf = (r) => r === "read-before-edit" ? e.readBeforeEdit : e.dependencies;
@@ -6163,9 +6442,11 @@ ${sessionContext(ctx, injecting, false)}` : void 0;
         });
         const refusal = describeMissing(checks, rules.filter((r) => modeOf(r) === "block"));
         if (refusal) {
+          store.count("step:refusal");
           for (const c of checks) for (const m of c.missing) store.append(envelope("finding", meta, { rule: m.rule, message: `refused edit of ${c.path}: ${m.path} ${m.why}`, path: c.path }));
           return { stdout: profile.formatPreToolUseDeny(refusal), exitCode: 0 };
         }
+        for (const c of checks) if (c.byCard) store.count("saved:read", estimateTokens(readRepoFile(root, c.path) ?? ""));
         const note = describeMissing(checks, rules.filter((r) => modeOf(r) === "nudge"));
         if (note) slices.push(note);
         for (const c of checks) {
@@ -6201,41 +6482,26 @@ ${deps}` : s.text);
       state.data.slicesShown = shown;
       state.save();
     }
-    const answered = new Set(state.data.filesAnnounced ?? []);
-    let histories = 0;
-    for (const path of profile.preReadTargets(tool, ti, tc)) {
-      if (histories >= 2) break;
-      if (path.startsWith("/") || path === "." || answered.has(path)) continue;
-      if (slices.some((t) => t.startsWith(`edit ${g.aliasFor(path) ?? path}`))) continue;
-      answered.add(path);
-      const exempt = exemptFromCards(path, ctx.config.cardsExclude);
-      const state_ = cardState(g, root, path);
-      const card = exempt ? void 0 : renderFileCard(path, state_, factsFor(root, path).lines);
-      const h = renderHistory(g, path, { root });
-      const noCard = !exempt && !state_.card && state_.hash !== void 0 && ctx.config.enforce.readBeforeEdit !== "off" ? `file ${path}
-  no card yet: read it in full (no offset or limit) before editing it, and write its card after.` : void 0;
-      const text = [card?.text ?? noCard, h?.text].filter(Boolean).join("\n");
-      if (!text) continue;
-      histories++;
-      slices.push(text);
-      if (h) {
-        const payload = { path: h.path, decisions: h.decisions, tokens: h.tokens, rendered: h.text };
-        const env = envelope("history", meta, payload);
-        store.append(env);
-        notifyOverlay(ctx, env);
-      }
-    }
-    if (answered.size !== (state.data.filesAnnounced ?? []).length) {
-      state.data.filesAnnounced = [...answered];
-      state.save();
-    }
+    const hydrated = /* @__PURE__ */ new Set();
     let cards = 0;
     for (const t of profile.touches(tool, ti, tc)) {
-      if (cards >= 2) break;
-      if (!(t.mode === "full" || t.mode === "range" || t.mode === "grep" || t.mode === "name") || t.path.startsWith("/")) continue;
+      if (cards >= (ctx.config.hydrateOnTouch ? 1 : 2)) break;
+      if (!(t.mode === "full" || t.mode === "range" || t.mode === "grep" || t.mode === "name") || t.path.startsWith("/") || ignored(t.path)) continue;
       const w = walk(g, walkablePath(root, t.path), { maxDecisions: ctx.config.maxDecisions });
       const mod = w.chain[0];
       if (!mod || announced.has(mod)) continue;
+      if (ctx.config.hydrateOnTouch) {
+        const isFile = t.mode === "full" || t.mode === "range";
+        try {
+          const h = await hydrate(ctx, isFile ? t.path : mod, { budget: ctx.config.hydrateTouchBudget, maxFiles: 3, session, who: meta.who, branch: meta.branch, harness: meta.harness, cwd: input.cwd });
+          announced.add(mod);
+          cards++;
+          slices.push(h.text);
+          for (const f of h.files) hydrated.add(f);
+          continue;
+        } catch {
+        }
+      }
       const card = renderCard(g, w, { maxTokens: Math.min(200, ctx.config.maxTokens) });
       if (!card) continue;
       announced.add(mod);
@@ -6245,6 +6511,37 @@ ${deps}` : s.text);
       const env = envelope("card", meta, payload);
       store.append(env);
       notifyOverlay(ctx, env);
+    }
+    const answered = new Set(state.data.filesAnnounced ?? []);
+    let histories = 0;
+    for (const path of profile.preReadTargets(tool, ti, tc)) {
+      if (histories >= 2) break;
+      if (path.startsWith("/") || path === "." || answered.has(path) || ignored(path)) continue;
+      if (slices.some((t) => t.startsWith(`edit ${g.aliasFor(path) ?? path}`))) continue;
+      answered.add(path);
+      const exempt = exemptFromCards(path, ctx.config.cardsExclude);
+      const state_ = cardState(g, root, path);
+      const card = exempt ? void 0 : renderFileCard(path, state_, factsFor(root, path).lines);
+      const h = renderHistory(g, path, { root });
+      const gated = ctx.config.enforce.readBeforeEdit !== "off";
+      const noCard = !exempt && !state_.card && state_.hash !== void 0 && gated ? `file ${path}
+  no card yet: read it in full (no offset or limit) before editing it, and write its card after.` : void 0;
+      const stands = card && state_.fresh && gated ? "  fresh: this card and the slice before an edit are enough to edit it on; read only the lines you need" : void 0;
+      const text = hydrated.has(path) ? noCard ?? (stands ? `file ${path}
+${stands}` : "") : [card?.text ?? noCard, stands, h?.text].filter(Boolean).join("\n");
+      if (!text) continue;
+      histories++;
+      slices.push(text);
+      if (h && !hydrated.has(path)) {
+        const payload = { path: h.path, decisions: h.decisions, tokens: h.tokens, rendered: h.text };
+        const env = envelope("history", meta, payload);
+        store.append(env);
+        notifyOverlay(ctx, env);
+      }
+    }
+    if (answered.size !== (state.data.filesAnnounced ?? []).length) {
+      state.data.filesAnnounced = [...answered];
+      state.save();
     }
     if (announced.size !== (state.data.modulesAnnounced ?? []).length) {
       state.data.modulesAnnounced = [...announced];
@@ -6261,6 +6558,12 @@ ${deps}` : s.text);
     const early = input.tool_use_id !== void 0 && (state.data.readsRecorded ?? []).includes(input.tool_use_id);
     const emitted = emitTouches(early && !failed ? all.filter((t) => !READ_MODES.has(t.mode)) : all, tool, failed, input.tool_use_id);
     if (isShell(tool)) followShell(String(ti.command ?? ""), input.tool_response);
+    if (ctx.graph && !failed && isShell(tool) && ctx.config.demand === "background" && GIT_COMMIT.test(String(ti.command ?? "")) && !commandFailed(input.tool_response)) {
+      if (new Recorder(ctx.graph, state, root).pending().length) {
+        state.data.askAfterCommit = true;
+        state.save();
+      }
+    }
     if (ctx.graph) {
       const r = new Recorder(ctx.graph, state, root);
       if (failed) r.dropPendingFrom(input.tool_use_id);
@@ -6270,7 +6573,7 @@ ${deps}` : s.text);
       store.append(envelope("finding", meta, { rule: "test-failed", message: `test command failed: ${String(ti.command ?? "").slice(0, 160)}` }));
     }
     if (failed || !ctx.graph) return { exitCode: 0 };
-    const edits = emitted.filter((t) => isEditMode(t.mode) && !t.path.startsWith("/") && t.path !== ".");
+    const edits = emitted.filter((t) => isEditMode(t.mode) && !t.path.startsWith("/") && t.path !== "." && !ignored(t.path));
     if (!edits.length) return { exitCode: 0 };
     const events = asSeenBy(store.readAll(), agent);
     const index = loadOrBuildImportIndex(root);
@@ -6291,7 +6594,7 @@ ${deps}` : s.text);
     }
     return { exitCode: 0 };
   }
-  if (event === "Stop") return turnEnd(state) ?? { exitCode: 0 };
+  if (event === "Stop") return turnEnd(state, false) ?? { exitCode: 0 };
   if (event === "UserPromptSubmit") {
     if (!injecting || !ctx.graph || !ctx.config.hydrateOnPrompt) return { exitCode: 0 };
     const scopes = promptScopes(ctx, String(input.prompt ?? ""), input.cwd);
@@ -6412,10 +6715,16 @@ function promptScopes(ctx, prompt, cwd) {
 function loopText(ctx) {
   const e = ctx.config.enforce;
   const parts = [];
-  if (e.readBeforeEdit !== "off") parts.push(`Before you edit a file, it must be understood: either it has a fresh card (shown when you first read it), or you read it in full (no offset or limit)${e.dependencies !== "off" ? ", along with the files it imports (or their cards), and, when your edit changes what it exports, the files that import it" : ""}. ${e.readBeforeEdit === "block" ? "An edit without that is refused, with the list of what to read." : "An edit without that gets a note."}`);
+  if (e.readBeforeEdit !== "off") parts.push(`Before you edit a file, it must be understood: a fresh card (shown when you first read it) with the slice before the edit is enough, so read only the lines you need; without one, read the file in full (no offset or limit)${e.dependencies !== "off" ? ", and when your edit changes what it exports, the files that import it (or their cards)" : ""}. A file you've already edited this session counts as read. ${e.readBeforeEdit === "block" ? "An edit without that is refused, with the list of what to read." : "An edit without that gets a note."}`);
   if (e.cards === "background") parts.push("You don't write cards: Context Graph's card writer writes each edited file's card in the background once your edit settles, from the file, its diff and its commit messages. Say why in your commit messages; that's what the card will carry.");
   else if (e.cards !== "off") parts.push(`After editing a file, write or update its card while it is in your context (MCP tool: card; shell: ctx card <path> --text "..."): what the file is for, what it relies on, who relies on it, and what it must keep true.${e.cards === "block" ? " The turn will not end with a card owed." : ""}`);
   return parts.join(" ");
+}
+function demandText(ctx) {
+  const d = ctx.config.demand;
+  if (d === "off") return "";
+  if (d === "block") return "When a turn ends with edited files that carry constraints, you will be asked to record one decision per file (MCP tool: record; shell: ctx record).";
+  return "Decisions for edited files that carry rules are drafted in the background from your diff and commit messages, so say why in your commits. Record one yourself (MCP tool: record; shell: ctx record) when you deliberately break a rule; anything the drafter can't tell is asked once, after a commit.";
 }
 function sessionContext(ctx, injecting, afterCompact) {
   const g = ctx.graph;
@@ -6424,7 +6733,7 @@ function sessionContext(ctx, injecting, afterCompact) {
   }
   const lines = [];
   lines.push(
-    injecting ? `Context Graph ${ctxVersion()} is active for this repository${afterCompact ? " (context was compacted; slices will re-arrive at each edit, and files must be read again before editing)" : ""}. ${loopText(ctx)} A context slice is injected before each file edit made with the edit tools. Before editing a file through the shell, run: ctx slice <path>. Before working on a file, module, or task you have not read this session, call the MCP tool hydrate (shell: ctx hydrate <scope>): it returns the slice, the callers with the lines that use the file, the rules with their decision history, and what this session already holds, in one bounded briefing. When a turn ends with edited files that carry constraints, you will be asked to record one decision per file (MCP tool: record; shell: ctx record).` : "Context Graph: observe-only for this session. Reads and edits are recorded; nothing is injected and no decisions are demanded."
+    injecting ? `Context Graph ${ctxVersion()} is active for this repository${afterCompact ? " (context was compacted; slices will re-arrive at each edit, and files must be read again before editing)" : ""}. ${loopText(ctx)} A context slice is injected before each file edit made with the edit tools. Before editing a file through the shell, run: ctx slice <path>. ${ctx.config.hydrateOnTouch ? "The first time you read under a module, its briefing (the slice, callers with the lines that use the file, the rules with their decisions) arrives on its own; for a task that spans modules, call the MCP tool hydrate (shell: ctx hydrate <scope>)." : "Before working on a file, module, or task you have not read this session, call the MCP tool hydrate (shell: ctx hydrate <scope>): it returns the slice, the callers with the lines that use the file, the rules with their decision history, and what this session already holds, in one bounded briefing."} ${demandText(ctx)}` : "Context Graph: observe-only for this session. Reads and edits are recorded; nothing is injected and no decisions are demanded."
   );
   for (const a of toolAdapters(ctx.root)) {
     const note = a.sessionNote?.(ctx.root);
@@ -6440,11 +6749,12 @@ function sessionContext(ctx, injecting, afterCompact) {
   if (concepts.length) lines.push("Concepts: " + concepts.join("; "));
   return lines.join("\n");
 }
-var READ_MODES, TEST_RUN, versionCache;
+var import_picomatch4, READ_MODES, INJECT_KEY, GIT_COMMIT, TEST_RUN, versionCache;
 var init_core = __esm({
   "src/adapters/core.ts"() {
     "use strict";
     init_writer();
+    import_picomatch4 = __toESM(require_picomatch2(), 1);
     init_person_acts();
     init_context();
     init_imports();
@@ -6457,6 +6767,7 @@ var init_core = __esm({
     init_shell();
     init_session();
     init_store();
+    init_tokens();
     init_recorder();
     init_git();
     init_paths();
@@ -6471,6 +6782,14 @@ var init_core = __esm({
     init_tool_adapters();
     init_cli();
     READ_MODES = /* @__PURE__ */ new Set(["full", "range", "grep", "name"]);
+    INJECT_KEY = {
+      SessionStart: "inject:session",
+      PreToolUse: "inject:tool",
+      UserPromptSubmit: "inject:prompt",
+      Stop: "inject:stop",
+      SubagentStop: "inject:stop"
+    };
+    GIT_COMMIT = /(^|[;&|(]\s*)git(\s+-C\s+\S+)?\s+commit\b/m;
     TEST_RUN = /\b(vitest|jest|mocha|pytest|npm test|pnpm test|yarn test|go test|cargo test|rspec|phpunit|dotnet test|gradle test|mvn test)\b/;
   }
 });
@@ -6941,7 +7260,7 @@ var init_instructions = __esm({
 
 Before working in a module you have not read this session, call the \`hydrate\` MCP tool with the file or module id (shell: \`ctx hydrate <scope>\`). It returns each file's card (why the file exists), the rules in force with their history, the callers with the lines that use the file, and what this session already holds. Before editing a file through the shell, run \`ctx slice <path>\` first.
 
-Before you edit a file, understand it: through its fresh card, or by reading it in full along with what it imports (and, when you change its exports, what imports it). An edit without that, through the edit tools or a shell script that writes the file, is refused with the list of what to read. After the edit, the file's card is brought up to date: by Context Graph's card writer in the background, from the file, its diff and your commit messages (so say why in them), unless the session start says this project has you write it yourself with the \`card\` tool (shell: \`ctx card <path> --text "..."\`). When a turn ends owing a decision, record it with the \`record\` tool: what you did and why, pointing at the rule or concept it serves. When unsure what Context Graph needs next, run \`ctx next\`.
+Before you edit a file, understand it: through its fresh card, which with the slice before the edit is enough (read only the lines you need), or by reading it in full; a file you already edited this session counts. When you change its exports, what imports it must be understood too. An edit without that, through the edit tools or a shell script that writes the file, is refused with the list of what to read. After the edit, the file's card is brought up to date: by Context Graph's card writer in the background, from the file, its diff and your commit messages (so say why in them), unless the session start says this project has you write it yourself with the \`card\` tool (shell: \`ctx card <path> --text "..."\`). Decisions for edited files under rules are drafted the same way; when you deliberately break a rule, or are asked after a commit, record it with the \`record\` tool: what you did and why, pointing at the rule or concept it serves. When unsure what Context Graph needs next, run \`ctx next\`.
 `;
     CANDIDATES = ["AGENTS.md", "CLAUDE.md"];
   }
@@ -29125,7 +29444,7 @@ var init_propose = __esm({
 import { readFileSync as readFileSync18 } from "node:fs";
 import { join as join20 } from "node:path";
 function ctxVersion2() {
-  if (true) return "0.10.1";
+  if (true) return "0.11.0";
   try {
     return JSON.parse(readFileSync18(join20(packageRoot(), "package.json"), "utf8")).version ?? "unknown";
   } catch {
@@ -29277,7 +29596,9 @@ function createMcpServer(opts) {
       const who = `${gitPerson(ctx.root)}/${opts.agent}`;
       try {
         const r = recorder.record({ node: norm(ctx, node), serves, text: why, who, branch: currentBranch(ctx.root), ...overrides ? { overrides } : {} });
-        new ObservationStore(ctx.root, session).append(envelope("decision", { session, who, branch: r.decision.branch, harness: "mcp" }, r.decision));
+        const store = new ObservationStore(ctx.root, session);
+        store.append(envelope("decision", { session, who, branch: r.decision.branch, harness: "mcp" }, r.decision));
+        store.count(opts.agent === "card-writer" ? "background:record" : "step:record", estimateTokens(r.decision.text));
         const lines = [`recorded ${r.decision.id} on ${r.decision.node} -> ${r.decision.serves}`];
         for (const w of r.warnings) lines.push(`warning: ${w}`);
         return text(lines.join("\n"));
@@ -29330,6 +29651,7 @@ It applies as proposed until a person accepts it.`
           const requirements = item.req ?? factsFor(ctx.root, rel).requirements;
           const c = writeCard(g, ctx.root, { path: rel, text: item.text, who, date: today2(), ...requirements.length ? { req: requirements } : {} });
           out.push(`card ${c.path} @ ${c.hash}${c.req?.length ? `  [${c.req.join(", ")}]` : ""}`);
+          new ObservationStore(ctx.root, sessionFor(ctx)).count(opts.agent === "card-writer" ? "background:card" : "step:card", estimateTokens(c.text));
         } catch (e) {
           out.push(`rejected ${rel}: ${e.message}`);
         }
@@ -29381,6 +29703,7 @@ var init_server3 = __esm({
     init_event();
     init_patch();
     init_store();
+    init_tokens();
     init_provenance();
     init_propose();
     init_recorder();
@@ -29899,12 +30222,12 @@ function bootstrap(ctx, opts = {}) {
     if (/template|readme|index/i.test(basename3(f))) continue;
     const src = safeRead(join22(root, f));
     if (!src) continue;
-    const num = /(\d{3,5})/.exec(basename3(f))?.[1];
+    const num2 = /(\d{3,5})/.exec(basename3(f))?.[1];
     const title = (/^#\s+(.+)$/m.exec(src)?.[1] ?? basename3(f, ".md")).replace(/^ADR[-\s]*\d+[:\s-]*/i, "").trim();
     const status = /^\**\s*status\s*\**\s*[:|]?\s*\**\s*([^\n*]+)/im.exec(src)?.[1]?.trim();
-    const id = `C:adr-${num ?? slug(title).slice(0, 24)}`;
+    const id = `C:adr-${num2 ?? slug(title).slice(0, 24)}`;
     const rec = { kind: "C", id, name: title.slice(0, 120), proposed: true, since: today3, line: 0 };
-    if (num) rec.adr = num;
+    if (num2) rec.adr = num2;
     concepts.push(rec);
     if (status && /supersed|deprecated|rejected|withdrawn/i.test(status)) notes.push(`${f}: status "${status}"; hygiene will propose retiring ${id} once ratified`);
   }
@@ -30398,7 +30721,7 @@ function addModule(ctx, m, today3 = (/* @__PURE__ */ new Date()).toISOString().s
   const isM = (l) => /^M\s/.test(l.trim());
   const shadows = (l, glob) => {
     const existing = l.trim().split(/\s+/)[1];
-    return Boolean(existing) && (0, import_picomatch4.default)(existing, { dot: true })(probePath(glob));
+    return Boolean(existing) && (0, import_picomatch5.default)(existing, { dot: true })(probePath(glob));
   };
   let at = lines.findIndex((l) => isM(l) && m.globs.some((glob) => shadows(l, glob)));
   if (at < 0) {
@@ -30415,11 +30738,11 @@ function addModule(ctx, m, today3 = (/* @__PURE__ */ new Date()).toISOString().s
 `).join(""), "utf8");
   return { mappings, logical, edge };
 }
-var import_picomatch4, MODULE_ID;
+var import_picomatch5, MODULE_ID;
 var init_modules = __esm({
   "src/graph/modules.ts"() {
     "use strict";
-    import_picomatch4 = __toESM(require_picomatch2(), 1);
+    import_picomatch5 = __toESM(require_picomatch2(), 1);
     init_graph();
     init_write();
     MODULE_ID = /^L:[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -30667,8 +30990,8 @@ function timeline(ctx, node) {
   for (const z of [...g.retirements, ...archive.filter((r) => r.kind === "Z")]) if (attached.has(z.target)) rows.push({ date: z.date, kind: "retired", id: z.target, text: `${z.who} ${z.reason}${z.succ ? ` -> ${z.succ}` : ""}`, archived: !g.constraints.has(z.target) });
   return rows.sort((a, b) => a.date.localeCompare(b.date) || (order.get(a) ?? Infinity) - (order.get(b) ?? Infinity));
 }
-function findAdr(root, num) {
-  const files = (git(root, ["ls-files", "--cached", "--others", "--exclude-standard"]) ?? "").split("\n").filter((f2) => /(^|\/)(adr|adrs|decisions)\/[^/]*\.md$/i.test(f2) && basename5(f2).includes(num));
+function findAdr(root, num2) {
+  const files = (git(root, ["ls-files", "--cached", "--others", "--exclude-standard"]) ?? "").split("\n").filter((f2) => /(^|\/)(adr|adrs|decisions)\/[^/]*\.md$/i.test(f2) && basename5(f2).includes(num2));
   const f = files[0];
   if (!f) return void 0;
   try {
@@ -30737,7 +31060,7 @@ function agentCoverage(ctx, session) {
   const byAgent = /* @__PURE__ */ new Map();
   const of = (agent) => {
     const key = agent ?? "main";
-    if (!byAgent.has(key)) byAgent.set(key, { agent: key, agentType: agent ? types[agent] ?? null : null, read: [], searched: [], edited: [], cardsOwed: [] });
+    if (!byAgent.has(key)) byAgent.set(key, { agent: key, agentType: agent ? types[agent] ?? null : null, read: [], searched: [], edited: [], cardsOwed: [], decisionsOwed: [] });
     return byAgent.get(key);
   };
   events.forEach((e, i) => {
@@ -30767,6 +31090,10 @@ function agentCoverage(ctx, session) {
     a.cardsOwed = Object.keys(s.data.cardsOwed ?? {}).filter(
       (path) => readRepoText(ctx.root, path) !== void 0 && !cardState(g, ctx.root, path).fresh
     );
+    a.decisionsOwed = new Recorder(g, s, ctx.root).pending().map((p) => ({
+      path: p.path,
+      rules: p.constraints.map((id) => g.constraints.get(id)).filter((k) => k !== void 0).map((k) => ({ id: k.id, mode: k.mode, text: k.text }))
+    }));
   }
   return [...byAgent.values()];
 }
@@ -30861,7 +31188,7 @@ async function run(args, env) {
       return 0;
     }
     const list = agentCoverage(ctx, session);
-    print(list, list.map((a) => `${a.agent}${a.agentType ? ` (${a.agentType})` : ""}: read ${a.read.length}, searched ${a.searched.length}, edited ${a.edited.length} (${a.edited.filter((e) => !e.understood).length} without understanding), cards owed ${a.cardsOwed.length}`).join("\n") || `${session}: nothing observed yet`);
+    print(list, list.map((a) => `${a.agent}${a.agentType ? ` (${a.agentType})` : ""}: read ${a.read.length}, searched ${a.searched.length}, edited ${a.edited.length} (${a.edited.filter((e) => !e.understood).length} without understanding), cards owed ${a.cardsOwed.length}, decisions owed ${a.decisionsOwed.length}`).join("\n") || `${session}: nothing observed yet`);
     return 0;
   }
   if (args.cmd === "proposals") {
@@ -30897,6 +31224,7 @@ var init_present = __esm({
     init_read_before_edit();
     init_graph();
     init_hygiene();
+    init_recorder();
     init_imports();
     init_conformance();
     init_store();
@@ -31125,7 +31453,7 @@ max_decisions = 4
 
 [record]
 max_blocks = 2
-demand = true             # false: record the gap as a finding instead of holding the turn open
+demand = "background"     # drafted by the card writer, asked once after a commit; "block" holds the turn; "off" records a finding
 
 [observe]
 shell_parsing = true
@@ -31815,26 +32143,26 @@ var require_permessage_deflate = __commonJS({
             value = value[0];
             if (key === "client_max_window_bits") {
               if (value !== true) {
-                const num = +value;
-                if (!Number.isInteger(num) || num < 8 || num > 15) {
+                const num2 = +value;
+                if (!Number.isInteger(num2) || num2 < 8 || num2 > 15) {
                   throw new TypeError(
                     `Invalid value for parameter "${key}": ${value}`
                   );
                 }
-                value = num;
+                value = num2;
               } else if (!this._isServer) {
                 throw new TypeError(
                   `Invalid value for parameter "${key}": ${value}`
                 );
               }
             } else if (key === "server_max_window_bits") {
-              const num = +value;
-              if (!Number.isInteger(num) || num < 8 || num > 15) {
+              const num2 = +value;
+              if (!Number.isInteger(num2) || num2 < 8 || num2 > 15) {
                 throw new TypeError(
                   `Invalid value for parameter "${key}": ${value}`
                 );
               }
-              value = num;
+              value = num2;
             } else if (key === "client_no_context_takeover" || key === "server_no_context_takeover") {
               if (value !== true) {
                 throw new TypeError(
@@ -32548,8 +32876,8 @@ var require_receiver = __commonJS({
           return;
         }
         const buf = this.consume(8);
-        const num = buf.readUInt32BE(0);
-        if (num > Math.pow(2, 53 - 32) - 1) {
+        const num2 = buf.readUInt32BE(0);
+        if (num2 > Math.pow(2, 53 - 32) - 1) {
           const error2 = this.createError(
             RangeError,
             "Unsupported WebSocket frame: payload length > 2^53 - 1",
@@ -32560,7 +32888,7 @@ var require_receiver = __commonJS({
           cb(error2);
           return;
         }
-        this._payloadLength = num * Math.pow(2, 32) + buf.readUInt32BE(4);
+        this._payloadLength = num2 * Math.pow(2, 32) + buf.readUInt32BE(4);
         this.haveLength(cb);
       }
       /**
@@ -35160,7 +35488,7 @@ var init_wrapper = __esm({
 });
 
 // src/overlay/server.ts
-import { createReadStream, existsSync as existsSync26, mkdirSync as mkdirSync9, readdirSync as readdirSync6, readFileSync as readFileSync27, statSync as statSync7, unlinkSync, watch, writeFileSync as writeFileSync12 } from "node:fs";
+import { createReadStream, existsSync as existsSync26, mkdirSync as mkdirSync9, readdirSync as readdirSync6, readFileSync as readFileSync27, statSync as statSync7, unlinkSync as unlinkSync2, watch, writeFileSync as writeFileSync12 } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join as join30, resolve as resolve12 } from "node:path";
 function eventKey(env) {
@@ -35414,7 +35742,7 @@ async function startServer(opts) {
       server.close(() => {
         if (registered && existsSync26(serveFile)) {
           try {
-            unlinkSync(serveFile);
+            unlinkSync2(serveFile);
           } catch {
           }
         }
@@ -35968,17 +36296,17 @@ async function runBench(ctx, tasks, opts) {
   mkdirSync10(wtRoot, { recursive: true });
   for (const task of selected) {
     for (const arm of opts.arms) {
-      for (let run14 = 1; run14 <= opts.runs; run14++) {
-        const label = `${task.id} ${arm} #${run14}`;
-        const wt = join31(wtRoot, `${task.id}-${arm}-${run14}`);
+      for (let run15 = 1; run15 <= opts.runs; run15++) {
+        const label = `${task.id} ${arm} #${run15}`;
+        const wt = join31(wtRoot, `${task.id}-${arm}-${run15}`);
         rmWorktree(root, wt);
         log(`${label}: worktree at ${task.base}`);
         execFileSync4("git", ["worktree", "add", "--detach", "-f", wt, task.base], { cwd: root, stdio: "ignore" });
         const started = Date.now();
-        const rec = { task: task.id, stratum: task.stratum, arm, harness: opts.harness, run: run14, startedAt: new Date(started).toISOString(), durationMs: 0, passed: null, checkExit: null, tokensIn: null, tokensOut: null, turns: null, toolCalls: 0, reads: 0, edits: 0, rework: 0, testFailures: 0, slicesInjected: 0, callersLoaded: 0, callersTotal: 0, darkTotal: 0, reach: 0, decisions: [], session: null, harnessError: null };
+        const rec = { task: task.id, stratum: task.stratum, arm, harness: opts.harness, run: run15, startedAt: new Date(started).toISOString(), durationMs: 0, passed: null, checkExit: null, tokensIn: null, tokensOut: null, turns: null, toolCalls: 0, reads: 0, edits: 0, rework: 0, testFailures: 0, slicesInjected: 0, callersLoaded: 0, callersTotal: 0, darkTotal: 0, reach: 0, decisions: [], session: null, harnessError: null };
         try {
           const env = prepareArm(ctx, task, arm, wt, opts.harness);
-          const session = `bench-${task.id}-${arm}-${run14}-${stamp}`;
+          const session = `bench-${task.id}-${arm}-${run15}-${stamp}`;
           env.CTX_SESSION = session;
           const h = runHarness(opts, task, wt, env, session, log);
           rec.session = h.session;
@@ -35989,7 +36317,7 @@ async function runBench(ctx, tasks, opts) {
           const check2 = spawnSync2("sh", ["-c", task.check], { cwd: wt, encoding: "utf8", timeout: opts.timeoutMs ?? 10 * 6e4, env: { ...process.env, CI: "1" } });
           rec.checkExit = check2.status;
           rec.passed = check2.status === 0;
-          writeFileSync13(join31(dir, `${task.id}-${arm}-${run14}.check.log`), `${check2.stdout ?? ""}
+          writeFileSync13(join31(dir, `${task.id}-${arm}-${run15}.check.log`), `${check2.stdout ?? ""}
 ${check2.stderr ?? ""}`);
           if (h.session) collectMetrics(rec, new ObservationStore(wt, h.session).readAll().length ? new ObservationStore(wt, h.session) : new ObservationStore(root, h.session));
         } catch (e) {
@@ -37038,6 +37366,73 @@ var init_snapshot = __esm({
   }
 });
 
+// src/cli/status.ts
+var status_exports = {};
+__export(status_exports, {
+  costReport: () => costReport,
+  formatCost: () => formatCost,
+  run: () => run14
+});
+function costReport(ctx, sessions) {
+  const sum = {};
+  for (const s of sessions) {
+    const c = new ObservationStore(ctx.root, s).costs();
+    for (const [k, v] of Object.entries(c)) {
+      const now = sum[k] ?? { n: 0, tokens: 0 };
+      sum[k] = { n: now.n + v.n, tokens: now.tokens + v.tokens };
+    }
+  }
+  const t = (k) => sum[k]?.tokens ?? 0;
+  const n = (k) => sum[k]?.n ?? 0;
+  const injected = { session: t("inject:session"), tool: t("inject:tool"), prompt: t("inject:prompt"), stop: t("inject:stop"), total: 0 };
+  injected.total = injected.session + injected.tool + injected.prompt + injected.stop;
+  const written = { decisions: n("step:record"), cards: n("step:card"), tokens: t("step:record") + t("step:card") };
+  const saved = { reads: n("saved:read"), tokens: t("saved:read") };
+  return {
+    sessions,
+    injected,
+    written,
+    steps: { refusals: n("step:refusal"), blocks: n("step:block"), records: n("step:record"), cards: n("step:card") },
+    saved,
+    background: { decisions: n("background:record"), cards: n("background:card") },
+    net: saved.tokens - injected.total - written.tokens
+  };
+}
+function formatCost(r, label) {
+  const spent = r.injected.total + r.written.tokens;
+  return [
+    `Context Graph's cost, ${label}`,
+    `  put in agents' context  ${num(r.injected.total)} tokens (session start ${num(r.injected.session)}, before tool calls ${num(r.injected.tool)}, prompts ${num(r.injected.prompt)}, turn ends ${num(r.injected.stop)})`,
+    `  written by agents       ${num(r.written.tokens)} tokens: ${r.written.decisions} decision(s), ${r.written.cards} card(s)`,
+    `  steps asked for         ${r.steps.refusals} edit(s) refused until a read, ${r.steps.blocks} turn end(s) held`,
+    `  saved                   ${num(r.saved.tokens)} tokens: ${r.saved.reads} full read(s) a fresh card stood in for`,
+    `  in the background       ${r.background.decisions} decision(s) and ${r.background.cards} card(s) by the card writer, on its own requests`,
+    `  net                     ${r.net >= 0 ? "saved" : "cost"} ${num(Math.abs(r.net))} tokens (${num(r.saved.tokens)} saved, ${num(spent)} spent)`
+  ].join("\n");
+}
+async function run14(args, env) {
+  const ctx = openFromArgs(args);
+  const all = args.flags.all === true;
+  const one = str(args.flags.session) ?? latestSession(ctx.root);
+  const sessions = all ? ObservationStore.sessions(ctx.root).map((s) => s.session) : one ? [one] : [];
+  if (!sessions.length) {
+    console.log(env.json ? JSON.stringify(null) : "(no sessions)");
+    return 0;
+  }
+  const r = costReport(ctx, sessions);
+  console.log(env.json ? JSON.stringify(r, null, 2) : formatCost(r, all ? `across ${sessions.length} session(s)` : `session ${sessions[0]}`));
+  return 0;
+}
+var num;
+var init_status = __esm({
+  "src/cli/status.ts"() {
+    "use strict";
+    init_store();
+    init_main();
+    num = (x) => x.toLocaleString("en-US");
+  }
+});
+
 // src/cli/commands.ts
 async function extraCommands(args, env) {
   switch (args.cmd) {
@@ -37076,6 +37471,8 @@ async function extraCommands(args, env) {
       return (await Promise.resolve().then(() => (init_map2(), map_exports))).run(args, env);
     case "snapshot":
       return (await Promise.resolve().then(() => (init_snapshot(), snapshot_exports))).run(args, env);
+    case "status":
+      return (await Promise.resolve().then(() => (init_status(), status_exports))).run(args, env);
     default:
       return void 0;
   }
@@ -37087,7 +37484,7 @@ var init_commands = __esm({
 });
 
 // src/cli/main.ts
-import { copyFileSync as copyFileSync2, existsSync as existsSync31, lstatSync as lstatSync2, mkdirSync as mkdirSync13, readdirSync as readdirSync9, readFileSync as readFileSync34, symlinkSync, unlinkSync as unlinkSync2 } from "node:fs";
+import { copyFileSync as copyFileSync2, existsSync as existsSync31, lstatSync as lstatSync2, mkdirSync as mkdirSync13, readdirSync as readdirSync9, readFileSync as readFileSync34, symlinkSync, unlinkSync as unlinkSync3 } from "node:fs";
 import { join as join37, resolve as resolve16 } from "node:path";
 function parseArgs(argv) {
   const positional = [];
@@ -37255,7 +37652,9 @@ async function main() {
       try {
         const r = recorder.record({ node, serves, text, who, branch: currentBranch(ctx.root), ...str(args.flags.overrides) ? { overrides: str(args.flags.overrides) } : {} });
         const env = envelope("decision", { session, who, branch: r.decision.branch, harness: "cli" }, r.decision);
-        new ObservationStore(ctx.root, session).append(env);
+        const store = new ObservationStore(ctx.root, session);
+        store.append(env);
+        store.count(str(args.flags.agent) === "card-writer" ? "background:record" : "step:record", estimateTokens(r.decision.text));
         publishDecision(ctx, env);
         if (json) console.log(JSON.stringify(r, null, 2));
         else {
@@ -37283,6 +37682,7 @@ async function main() {
       const who = `${gitPerson(ctx.root)}/${str(args.flags.agent) ?? "human"}`;
       try {
         const c = writeCard(g, ctx.root, { path: rel, text, who, date: todayIso(), ...req.length ? { req } : {} });
+        new ObservationStore(ctx.root, str(args.flags.session) ?? resolveSession(ctx.root, "cli")).count(str(args.flags.agent) === "card-writer" ? "background:card" : "step:card", estimateTokens(c.text));
         console.log(json ? JSON.stringify(c) : `card ${c.path} @ ${c.hash}${c.req?.length ? `  [${c.req.join(", ")}]` : ""}`);
         return 0;
       } catch (e) {
@@ -37387,7 +37787,7 @@ async function main() {
         copied.push(f);
       }
       const link = join37(ctxHome(), "graphs", repoHash(ctx.root));
-      if (isSymlink(link)) unlinkSync2(link);
+      if (isSymlink(link)) unlinkSync3(link);
       console.log(`moved the graph into ${dest} (${copied.join(", ")}): ${g.logicals.size} modules, ${g.constraints.size} rules, ${g.decisions.size} decisions`);
       console.log(`${from} is no longer read for this repository. Commit .ctx so every checkout and teammate carries it:
   git add .ctx && git commit -m "chore: adopt the context graph"`);
@@ -37402,7 +37802,7 @@ async function main() {
       const linkDir = join37(ctxHome(), "graphs");
       mkdirSync13(linkDir, { recursive: true });
       const link = join37(linkDir, repoHash(ctx.root));
-      if (existsSync31(link) || isSymlink(link)) unlinkSync2(link);
+      if (existsSync31(link) || isSymlink(link)) unlinkSync3(link);
       symlinkSync(target, link);
       console.log(`${ctx.root}
   -> ${target}
@@ -37471,10 +37871,15 @@ ${INSTRUCTION_BLOCK}`);
       try {
         const out = harness === "codex" ? await runCodexHook(input, { agent: str(args.flags.agent) ?? "codex" }) : await runClaudeHook(input, { agent: str(args.flags.agent) ?? "claude" });
         if (out.stdout) process.stdout.write(out.stdout);
+        if (out.stderr) process.stderr.write(out.stderr);
         return out.exitCode;
       } catch (e) {
-        process.stderr.write(`ctx hook: ${e.message}
+        const message = e.message;
+        if (firstReport(input.session_id ?? "", message)) {
+          process.stderr.write(`ctx hook: ${message}
+(Context Graph is skipping this hook for now; the tool call goes ahead. This is reported once per session.)
 `);
+        }
         return 0;
       }
     }
@@ -37533,6 +37938,7 @@ var init_main = __esm({
     init_commands();
     init_doctor();
     init_version();
+    init_tokens();
     USAGE3 = `ctx \u2014 Context Graph
 
 Start here
@@ -37561,7 +37967,8 @@ Graph
   ctx propose <path|L:module> "<rule>" [--id x] [--test <path>] [--rule <checkable>]
                                                    propose a rule for a path's module; a person ratifies it
   ctx file <path> [--agent <id>]                   a file's card, rules, decisions, and whether an agent understood it
-  ctx agents [--session <id>]                      each agent's coverage: read, searched, edited, cards owed
+  ctx agents [--session <id>]                      each agent's coverage: read, searched, edited, cards and decisions owed
+  ctx status [--session <id> | --all]              what Context Graph cost in tokens against the reads it saved
   ctx neighbours <path>                            what a file imports and what imports it, with their cards and broken rules
   ctx map                                          the modules as a tree: rules, recent decisions, card coverage
   ctx settings [set <key> <value> --reason "\u2026"]     the mod's harness settings; set is the person's change

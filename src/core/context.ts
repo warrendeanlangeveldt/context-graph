@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { Graph } from '../graph/graph.js';
 import { ctxHome, findRepoRoot, isLinkedWorktree, mainCheckout, resolveGraphDir } from '../util/paths.js';
 import { parseToml, tomlGet, type TomlValue } from '../util/toml.js';
+import { toolStatePaths } from '../tool-adapters/index.js';
 import { defaultHarness, harnessFrom, type HarnessSettings } from './harness.js';
 
 export interface EmbedConfig {
@@ -20,6 +21,9 @@ export interface EmbedConfig {
   /** Embed inside hook processes when no local server is running. Off by default: loading a model per edit costs more than the hint is worth. */
   inProcessHooks: boolean;
 }
+
+/** How a decision owed by an edit is asked for: see Config.demand. */
+export type DemandMode = 'background' | 'block' | 'off';
 
 /** How a rule of the context loop acts: not at all, as a note on the next tool call, or by refusing. */
 export type EnforceMode = 'off' | 'nudge' | 'block';
@@ -47,11 +51,20 @@ export interface Config {
   maxTokens: number;
   maxDecisions: number;
   maxBlocks: number;
-  /** Hold the turn open until an edited file's decision is recorded. Off records the gap as a finding and lets the turn end. */
-  demand: boolean;
+  /**
+   * How a decision owed by an edit is asked for (TOK-2, TOK-3). `background` (the default): the turn is never
+   * held; the card writer drafts the decision from the diff, the commits and the rule, and what it can't
+   * tell is asked once, after the agent's next commit and when a subagent hands back. `block`: asked on the
+   * next tool call and the turn is held until it's recorded. `off`: the gap is recorded as a finding.
+   */
+  demand: DemandMode;
   /** Hydrate the files and modules a user prompt names, before the first tool call. Off by default: it spends tokens on every prompt. */
   hydrateOnPrompt: boolean;
   hydrateBudget: number;
+  /** TOK-4: the first time an agent reads or greps under a module, its hydrate briefing arrives in place of the module card. */
+  hydrateOnTouch: boolean;
+  /** The briefing's budget on first touch: smaller than an explicit hydrate's. */
+  hydrateTouchBudget: number;
   shellParsing: boolean;
   /** Forward observations to the hosted overlay. Opt-in per developer. */
   forward: boolean;
@@ -74,6 +87,12 @@ export interface Config {
   enforce: EnforceConfig;
   /** Globs that owe no card and need no read before an edit. A config's `[cards] exclude` adds to the defaults. */
   cardsExclude: string[];
+  /**
+   * Tool state: files a tool writes for its own bookkeeping (Context Graph's `.ctx/`, a tool adapter's
+   * state folder), never code anyone should explain. They get no slice, no card, no read-before-edit and
+   * no decision demand. `[paths] ignore` adds to the defaults; each active tool adapter adds its own.
+   */
+  ignore: string[];
   /** The mod's harness: background agents and side questions (src/core/harness.ts). The repository's own config.toml only. */
   harness: HarnessSettings;
 }
@@ -95,9 +114,11 @@ export function defaultConfig(): Config {
     maxTokens: 300,
     maxDecisions: 4,
     maxBlocks: 2,
-    demand: true,
+    demand: 'background',
     hydrateOnPrompt: false,
     hydrateBudget: 1500,
+    hydrateOnTouch: true,
+    hydrateTouchBudget: 600,
     shellParsing: true,
     forward: false,
     overlayUrl: '',
@@ -113,6 +134,7 @@ export function defaultConfig(): Config {
     packs: ['auto'],
     packBindings: {},
     enforce: { readBeforeEdit: 'block', dependencies: 'block', cards: 'background', maxImporters: 5 },
+    ignore: ['.ctx/**'],
     cardsExclude: [
       '.ctx/**', '.claude/**', '.git/**', '.github/**', '**/node_modules/**', '**/dist/**', '**/build/**', '**/generated/**',
       '**/*.lock', '**/package-lock.json', '**/pnpm-lock.yaml', '**/yarn.lock', '**/*.min.js', '**/*.map',
@@ -138,6 +160,9 @@ export function openRepo(opts: { cwd?: string; repo?: string; graph?: string } =
   const root = opts.repo ? findRepoRoot(resolve(opts.repo)) : sessionRoot(opts.cwd ?? process.cwd());
   const graphDir = opts.graph ? resolve(opts.graph) : resolveGraphDir(root);
   const config = loadConfig(graphDir);
+  // Tool state is ignored everywhere, so it owes no card either: what excludes a card covers it too.
+  for (const g of toolStatePaths(root)) if (!config.ignore.includes(g)) config.ignore.push(g);
+  for (const g of config.ignore) if (!config.cardsExclude.includes(g)) config.cardsExclude.push(g);
   const ctx: RepoContext = { root, config };
   if (graphDir) {
     ctx.graphDir = graphDir;
@@ -183,9 +208,15 @@ export function loadConfig(graphDir: string | undefined): Config {
     cfg.maxTokens = tomlGet(t, 'slice', 'max_tokens', cfg.maxTokens);
     cfg.maxDecisions = tomlGet(t, 'slice', 'max_decisions', cfg.maxDecisions);
     cfg.maxBlocks = tomlGet(t, 'record', 'max_blocks', cfg.maxBlocks);
-    cfg.demand = tomlGet(t, 'record', 'demand', cfg.demand);
+    // From before the modes: `true` is what init wrote for every repository, not a choice to hold turns, so it
+    // reads as the default; `false` reads as off. Holding the turn is asked for by name, "block".
+    const demand = tomlGet<TomlValue>(t, 'record', 'demand', cfg.demand);
+    if (demand === 'background' || demand === 'block' || demand === 'off') cfg.demand = demand;
+    else if (typeof demand === 'boolean') cfg.demand = demand ? 'background' : 'off';
     cfg.hydrateOnPrompt = tomlGet(t, 'slice', 'hydrate_on_prompt', cfg.hydrateOnPrompt);
     cfg.hydrateBudget = tomlGet(t, 'slice', 'hydrate_budget', cfg.hydrateBudget);
+    cfg.hydrateOnTouch = tomlGet(t, 'slice', 'hydrate_on_touch', cfg.hydrateOnTouch);
+    cfg.hydrateTouchBudget = tomlGet(t, 'slice', 'hydrate_touch_budget', cfg.hydrateTouchBudget);
     cfg.shellParsing = tomlGet(t, 'observe', 'shell_parsing', cfg.shellParsing);
     cfg.forward = tomlGet(t, 'observe', 'forward', cfg.forward);
     cfg.overlayUrl = tomlGet(t, 'overlay', 'url', cfg.overlayUrl);
@@ -224,6 +255,7 @@ export function loadConfig(graphDir: string | undefined): Config {
     cfg.enforce.maxImporters = tomlGet(t, 'enforce', 'max_importers', cfg.enforce.maxImporters);
     // A project's exclusions add to the defaults: listing one generated folder should not drop the rest.
     for (const g of tomlGet<string[]>(t, 'cards', 'exclude', [])) if (!cfg.cardsExclude.includes(g)) cfg.cardsExclude.push(g);
+    for (const g of tomlGet<string[]>(t, 'paths', 'ignore', [])) if (!cfg.ignore.includes(g)) cfg.ignore.push(g);
     const bindings = t['init.packs'];
     if (bindings) for (const [k, v] of Object.entries(bindings)) if (typeof v === 'string') cfg.packBindings[k] = v;
   };

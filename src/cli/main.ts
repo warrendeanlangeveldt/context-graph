@@ -17,7 +17,7 @@ import { parsePatchText } from '../observe/patch.js';
 import { replayTranscript } from '../observe/replay.js';
 import { parseShellCommand } from '../observe/shell.js';
 import { resolveSession } from '../observe/session.js';
-import { ObservationStore, SessionState } from '../observe/store.js';
+import { ObservationStore, SessionState, firstReport } from '../observe/store.js';
 import { publishDecision } from '../overlay/client.js';
 import { commitOf, linkProvenance } from '../record/provenance.js';
 import { RecordError, Recorder } from '../record/recorder.js';
@@ -30,6 +30,7 @@ import { walk } from '../walker/walk.js';
 import { extraCommands } from './commands.js';
 import { formatDoctor, runDoctor } from './doctor.js';
 import { ctxVersion } from '../util/version.js';
+import { estimateTokens } from '../util/tokens.js';
 
 const USAGE = `ctx — Context Graph
 
@@ -59,7 +60,8 @@ Graph
   ctx propose <path|L:module> "<rule>" [--id x] [--test <path>] [--rule <checkable>]
                                                    propose a rule for a path's module; a person ratifies it
   ctx file <path> [--agent <id>]                   a file's card, rules, decisions, and whether an agent understood it
-  ctx agents [--session <id>]                      each agent's coverage: read, searched, edited, cards owed
+  ctx agents [--session <id>]                      each agent's coverage: read, searched, edited, cards and decisions owed
+  ctx status [--session <id> | --all]              what Context Graph cost in tokens against the reads it saved
   ctx neighbours <path>                            what a file imports and what imports it, with their cards and broken rules
   ctx map                                          the modules as a tree: rules, recent decisions, card coverage
   ctx settings [set <key> <value> --reason "…"]     the mod's harness settings; set is the person's change
@@ -264,7 +266,10 @@ async function main(): Promise<number> {
       try {
         const r = recorder.record({ node, serves, text, who, branch: currentBranch(ctx.root), ...(str(args.flags.overrides) ? { overrides: str(args.flags.overrides)! } : {}) });
         const env = envelope('decision', { session, who, branch: r.decision.branch, harness: 'cli' }, r.decision);
-        new ObservationStore(ctx.root, session).append(env);
+        const store = new ObservationStore(ctx.root, session);
+        store.append(env);
+        // TOK-5: an agent's record is a model step Context Graph asked for; the card writer's is background.
+        store.count(str(args.flags.agent) === 'card-writer' ? 'background:record' : 'step:record', estimateTokens(r.decision.text));
         publishDecision(ctx, env);
         if (json) console.log(JSON.stringify(r, null, 2));
         else { console.log(`recorded ${r.decision.id} on ${r.decision.node} -> ${r.decision.serves}`); for (const w of r.warnings) console.log(`warning: ${w}`); }
@@ -286,6 +291,7 @@ async function main(): Promise<number> {
       const who = `${gitPerson(ctx.root)}/${str(args.flags.agent) ?? 'human'}`;
       try {
         const c = writeCard(g, ctx.root, { path: rel, text, who, date: todayIso(), ...(req.length ? { req } : {}) });
+        new ObservationStore(ctx.root, str(args.flags.session) ?? resolveSession(ctx.root, 'cli')).count(str(args.flags.agent) === 'card-writer' ? 'background:card' : 'step:card', estimateTokens(c.text));
         console.log(json ? JSON.stringify(c) : `card ${c.path} @ ${c.hash}${c.req?.length ? `  [${c.req.join(', ')}]` : ''}`);
         return 0;
       } catch (e) {
@@ -464,9 +470,14 @@ async function main(): Promise<number> {
           ? await runCodexHook(input, { agent: str(args.flags.agent) ?? 'codex' })
           : await runClaudeHook(input, { agent: str(args.flags.agent) ?? 'claude' });
         if (out.stdout) process.stdout.write(out.stdout);
+        if (out.stderr) process.stderr.write(out.stderr);
         return out.exitCode;
       } catch (e) {
-        process.stderr.write(`ctx hook: ${(e as Error).message}\n`);
+        // Fail open, and say so once per session for each distinct failure, not on every tool call.
+        const message = (e as Error).message;
+        if (firstReport(input.session_id ?? '', message)) {
+          process.stderr.write(`ctx hook: ${message}\n(Context Graph is skipping this hook for now; the tool call goes ahead. This is reported once per session.)\n`);
+        }
         return 0;
       }
     }
