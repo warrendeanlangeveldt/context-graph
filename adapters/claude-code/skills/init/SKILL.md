@@ -1,6 +1,6 @@
 ---
 name: init
-description: Switch Context Graph on in a repository, or finish switching it on. Builds the graph from the tree, rule-stating tests, instruction files, ADRs and style packs, configures it to run in the background, and adds the instruction block agents read every turn. It asks the person nothing: running it is the decision. Use when the person wants to start using Context Graph or ctx in a repository, when there is no graph yet, or when the instruction block is missing.
+description: Switch Context Graph on in a repository, or finish switching it on. Builds the graph from the tree, rule-stating tests, instruction files, ADRs and style packs, configures it to run in the background, and adds the instruction block agents read every turn. It asks the person nothing, since running it is the decision. Use when the person wants to start using Context Graph or ctx in a repository, when there is no graph yet, or when the instruction block is missing.
 ---
 
 # Switch Context Graph on

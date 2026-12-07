@@ -14,6 +14,14 @@ Context Graph asks agents for less, and shows what it costs. It also no longer b
 - **A decision is never written in a form the graph can't read back.** `record` with an empty node (the repository root) wrote a line that then broke every hook. It's now refused, naming the module to record on instead, and every record is checked to read back the same before it's written. A bad line already in `decisions.ctx`, `cards.ctx`, `aliases.ctx` or `proposals.ctx` is skipped and reported (by `ctx check`, and once per session by the hooks) rather than stopping every hook. (#31)
 - **The paths asked about at the turn end are right.** A tool naming a file from the repository root while the session was in a folder below had the folder doubled (`apps/web/src/a/apps/web/src/a/File.tsx`). Tool state, such as Context Graph's own `.ctx/` and code-kit's `.claude/state/`, no longer gets slices, cards, the gate or a decision demand; `[paths] ignore` in `.ctx/config.toml` adds more. (#32)
 
+## 0.10.1 (2026-12-04)
+
+Context Graph's MCP server starts on Windows, and every skill loads under a strict YAML parser.
+
+- Both plugins now start the MCP server with `node` and the bundled `ctx.mjs` directly. Before, they ran `scripts/ctx-mcp`, a `sh` script, which Windows can't run without a `sh` on its PATH, so the server never connected there. The script stays, for registrations made before this release.
+- `ctx install codex` registers the server the same way, and replaces the entry it wrote before for the script. An entry you wrote yourself is left alone.
+- The `init` skill's description held a `: `, which a strict YAML parser reads as a nested mapping, so the skill didn't load there. Every skill's frontmatter is now checked by a strict parser in the tests.
+
 ## 0.10.0 (2026-10-25)
 
 Context Graph costs far less to run: it refreshes when something changes, does background work once per checkout, and spends no model tokens unless you switch that on.

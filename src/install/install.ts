@@ -24,7 +24,8 @@ export function installCodexUser(home = homedir()): InstallResult {
   mkdirSync(codexDir, { recursive: true });
 
   const hookScript = join(pluginRoot(), 'adapters', 'codex', 'scripts', 'ctx-hook');
-  const mcpScript = join(pluginRoot(), 'adapters', 'codex', 'scripts', 'ctx-mcp');
+  // The server starts with node and the bundled CLI, with no shell between: Windows runs no sh script.
+  const mcpCli = join(pluginRoot(), 'adapters', 'codex', 'ctx.mjs');
   const hooksFile = join(codexDir, 'hooks.json');
   const ours = JSON.parse(readFileSync(join(pluginRoot(), 'adapters', 'codex', 'hooks', 'hooks.json'), 'utf8')) as { hooks: Record<string, unknown[]> };
   const rewritten = JSON.parse(JSON.stringify(ours).replaceAll('${PLUGIN_ROOT}/scripts/ctx-hook', hookScript)) as { hooks: Record<string, { hooks: { command?: string }[] }[]> };
@@ -43,9 +44,15 @@ export function installCodexUser(home = homedir()): InstallResult {
   changed.push(hooksFile);
 
   const configFile = join(codexDir, 'config.toml');
-  const block = `\n[mcp_servers.ctx]\ncommand = "${mcpScript}"\n`;
+  const block = `\n[mcp_servers.ctx]\ncommand = "node"\nargs = ${JSON.stringify([mcpCli, 'mcp', '--agent', 'codex'])}\n`;
   let cfg = existsSync(configFile) ? readFileSync(configFile, 'utf8') : '';
-  if (!/^\[mcp_servers\.ctx\]/m.test(cfg)) {
+  // An entry an earlier install wrote names the sh script, which Windows can't run: it's ours to replace.
+  const earlier = /^\[mcp_servers\.ctx\]\ncommand = "[^"\n]*scripts[\\/]ctx-mcp"\n/m;
+  if (earlier.test(cfg)) {
+    cfg = cfg.replace(earlier, block.slice(1));
+    writeFileSync(configFile, cfg, 'utf8');
+    changed.push(configFile);
+  } else if (!/^\[mcp_servers\.ctx\]/m.test(cfg)) {
     cfg = cfg.replace(/\s*$/, '\n') + block;
     writeFileSync(configFile, cfg, 'utf8');
     changed.push(configFile);
@@ -76,7 +83,7 @@ export function installClaudeUser(home = homedir()): InstallResult {
   }
   writeFileSync(settingsFile, JSON.stringify(settings, null, 2) + '\n', 'utf8');
   changed.push(settingsFile);
-  notes.push(`MCP server: claude mcp add --scope user ctx -- ${join(pluginRoot(), 'adapters', 'claude-code', 'scripts', 'ctx-mcp')}`);
+  notes.push(`MCP server: claude mcp add --scope user ctx -- node "${join(pluginRoot(), 'adapters', 'claude-code', 'ctx.mjs')}" mcp --agent claude`);
   return { changed, notes };
 }
 

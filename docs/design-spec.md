@@ -683,7 +683,7 @@ adapters/claude-code/
   skills/ctx/SKILL.md
   scripts/
     ctx-hook          one entrypoint; the event name selects the handler
-    ctx-mcp           the MCP server, stdio
+    ctx-mcp           the MCP server, stdio, for registrations made before the plugin ran node itself
     ctx-overlay-tail  prints one line per live finding, for the monitor
 ```
 
@@ -695,10 +695,12 @@ Manifest:
   "version": "0.1.0",
   "description": "Per-edit context slices, decision recording, and context observation for any repository",
   "mcpServers": {
-    "ctx": { "command": "${CLAUDE_PLUGIN_ROOT}/scripts/ctx-mcp" }
+    "ctx": { "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/ctx.mjs", "mcp", "--agent", "claude"] }
   }
 }
 ```
+
+The MCP server starts with `node` and the bundled CLI, with no shell between: Windows runs no `sh` script, and a server started through one never connected where `sh` wasn't on PATH. Codex's `.mcp.json` does the same with `${PLUGIN_ROOT}`. `scripts/ctx-mcp` stays only for user-level registrations that name it; `ctx install codex` replaces its own earlier entry for it.
 
 Bundled MCP tools are named `mcp__plugin_context-graph_ctx__<tool>`, so `ctx.slice` is reachable as `mcp__plugin_context-graph_ctx__slice`. Permission matchers use the wildcard `mcp__plugin_context-graph_ctx__.*`.
 
@@ -986,7 +988,7 @@ The documentation states the rollout format is not a stable interface. The adapt
 
 #### Query surface
 
-The bundled MCP server is registered through the plugin's `.mcp.json`, or for user-level installs through `codex mcp add ctx -- <path>/ctx-mcp`. Tools are surfaced; the documentation says resources are not, while the source ships resource-reading tools. The adapter relies on tools only and does not depend on `ctx://graph` being reachable from Codex.
+The bundled MCP server is registered through the plugin's `.mcp.json`, or for user-level installs through `codex mcp add ctx -- node <path>/ctx.mjs mcp --agent codex`. Tools are surfaced; the documentation says resources are not, while the source ships resource-reading tools. The adapter relies on tools only and does not depend on `ctx://graph` being reachable from Codex.
 
 #### Headless, SDK, cloud
 

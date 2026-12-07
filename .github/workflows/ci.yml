@@ -5,6 +5,10 @@ on:
 jobs:
   build-test:
     runs-on: ubuntu-latest
+    env:
+      # The embeddings run on the CPU. On Linux x64, onnxruntime-node's install also fetches its CUDA
+      # binaries from a GitHub release by default, and 1.21.0's is gone (404), which failed npm ci.
+      ONNXRUNTIME_NODE_INSTALL_CUDA: skip
     steps:
       - uses: actions/checkout@v4
         with:
