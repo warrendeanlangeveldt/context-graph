@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import picomatch from 'picomatch';
-import { parseText } from './parse.js';
+import { parseText, parseTextSkipping } from './parse.js';
 import {
   isConceptId, isLogicalId, isPathId, splitSymbol,
   type ARecord, type CRecord, type DRecord, type ERecord, type GraphRecord, type KRecord, type LRecord,
@@ -57,9 +57,12 @@ export class Graph {
     const graphFile = join(dir, GRAPH_FILE);
     if (!existsSync(graphFile)) throw new Error(`no ${GRAPH_FILE} in ${dir}`);
     g.ingest(parseText(readFileSync(graphFile, 'utf8'), graphFile));
+    // The files agents and tools append to: a line that doesn't parse is skipped and reported as a finding
+    // (ctx check, the gate, and the hooks once per session), so one bad line can't stop every hook call in a
+    // checkout. graph.ctx is curated by people and stays strict.
     for (const name of [DECISIONS_FILE, ALIASES_FILE, PROPOSALS_FILE, CARDS_FILE]) {
       const f = join(dir, name);
-      if (existsSync(f)) g.ingest(parseText(readFileSync(f, 'utf8'), f));
+      if (existsSync(f)) g.ingest(parseTextSkipping(readFileSync(f, 'utf8'), f, (e) => g.loadFindings.push({ level: 'error', rule: 'parse', message: `${e.message}; the line is skipped until it is fixed or removed`, file: f, line: e.line })));
     }
     g.finalise();
     return g;

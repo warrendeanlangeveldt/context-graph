@@ -1,5 +1,23 @@
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { parseLine } from './parse.js';
 import type { GraphRecord } from './records.js';
+
+/**
+ * Why `r` can't be written so the parser reads the same record back, or undefined when it can. Fields are
+ * separated by spaces, so an empty field or one with a space in it moves every field after it.
+ */
+export function roundTripProblem(r: GraphRecord): string | undefined {
+  const line = formatRecord(r);
+  if (/[\r\n]/.test(line)) return 'it would span more than one line';
+  let back: GraphRecord | null;
+  try { back = parseLine(line, 1); } catch (e) {
+    return `the parser would reject it (${(e as Error).message.replace(/^<memory>:1: /, '')})`;
+  }
+  if (!back) return 'it would read back as a blank line or a comment';
+  const again = formatRecord(back);
+  if (again !== line) return `it would read back as a different record: ${again}`;
+  return undefined;
+}
 
 /** Serialise a record in the canonical form the parser reads back. */
 export function formatRecord(r: GraphRecord): string {
@@ -24,6 +42,8 @@ export function formatRecord(r: GraphRecord): string {
 
 /** Append a record on its own line, adding a newline first if the file does not end with one. */
 export function appendRecord(file: string, r: GraphRecord): void {
+  const problem = roundTripProblem(r);
+  if (problem) throw new Error(`refusing to write a ${r.kind} record that ${file} couldn't read back: ${problem}`);
   let prefix = '';
   if (existsSync(file)) {
     const cur = readFileSync(file, 'utf8');

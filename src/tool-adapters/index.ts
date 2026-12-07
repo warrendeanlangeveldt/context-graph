@@ -32,6 +32,8 @@ export interface ToolAdapter {
   pauseAtPercent?(root: string): number | undefined;
   /** Whether the person has paused the tool's own background loop: Context Graph's pauses with it. */
   backgroundPaused?(root: string): boolean;
+  /** Globs of the files the tool writes for its own bookkeeping, which Context Graph leaves alone. */
+  statePaths?(root: string): string[];
 }
 
 export const TOOL_ADAPTERS: ToolAdapter[] = [codeKitAdapter];
@@ -50,6 +52,11 @@ export function factsFor(root: string, path: string): FileFacts {
     for (const r of f.requirements) if (!out.requirements.includes(r)) out.requirements.push(r);
   }
   return out;
+}
+
+/** Every active adapter's own state files, as globs: no card, slice, gate or decision demand for them. */
+export function toolStatePaths(root: string): string[] {
+  return [...new Set(toolAdapters(root).flatMap((a) => a.statePaths?.(root) ?? []))];
 }
 
 /** Every active adapter's protected branches. */

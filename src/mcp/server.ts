@@ -14,6 +14,7 @@ import type { CoverageRecord } from '../observe/coverage.js';
 import { envelope, type ReachPayload } from '../observe/event.js';
 import { parsePatchText } from '../observe/patch.js';
 import { ObservationStore, SessionState } from '../observe/store.js';
+import { estimateTokens } from '../util/tokens.js';
 import { commitOf } from '../record/provenance.js';
 import { propose } from '../record/propose.js';
 import { RecordError, Recorder } from '../record/recorder.js';
@@ -182,7 +183,10 @@ export function createMcpServer(opts: { agent: string; repo?: string; graph?: st
       const who = `${gitPerson(ctx.root)}/${opts.agent}`;
       try {
         const r = recorder.record({ node: norm(ctx, node), serves, text: why, who, branch: currentBranch(ctx.root), ...(overrides ? { overrides } : {}) });
-        new ObservationStore(ctx.root, session).append(envelope('decision', { session, who, branch: r.decision.branch, harness: 'mcp' }, r.decision));
+        const store = new ObservationStore(ctx.root, session);
+        store.append(envelope('decision', { session, who, branch: r.decision.branch, harness: 'mcp' }, r.decision));
+        // TOK-5: an agent's record is a model step Context Graph asked for; the card writer's is background.
+        store.count(opts.agent === 'card-writer' ? 'background:record' : 'step:record', estimateTokens(r.decision.text));
         const lines = [`recorded ${r.decision.id} on ${r.decision.node} -> ${r.decision.serves}`];
         for (const w of r.warnings) lines.push(`warning: ${w}`);
         return text(lines.join('\n'));
@@ -237,6 +241,7 @@ export function createMcpServer(opts: { agent: string; repo?: string; graph?: st
           const requirements = item.req ?? factsFor(ctx.root, rel).requirements;
           const c = writeCard(g, ctx.root, { path: rel, text: item.text, who, date: today(), ...(requirements.length ? { req: requirements } : {}) });
           out.push(`card ${c.path} @ ${c.hash}${c.req?.length ? `  [${c.req.join(', ')}]` : ''}`);
+          new ObservationStore(ctx.root, sessionFor(ctx)).count(opts.agent === 'card-writer' ? 'background:card' : 'step:card', estimateTokens(c.text));
         } catch (e) {
           out.push(`rejected ${rel}: ${(e as Error).message}`);
         }

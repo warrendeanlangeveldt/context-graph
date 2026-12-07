@@ -53,7 +53,7 @@ const clip = (text, n) => (text.length > n ? `${text.slice(0, n)}\n[… cut at $
  * It carries the file in full, each import (by its current card, or its source), who imports it, and for
  * a file just changed its last commits and diff, so the card says what the change was for.
  */
-export function cardPrompt({ path, text, imports = [], importers = [], commits = '', diff = '', card = null }) {
+export function cardPrompt({ path, text, imports = [], importers = [], commits = '', diff = '', card = null, rules = [] }) {
   return [
     `Write the Context Graph card for ${path}: what the file is for, what it relies on, who relies on it, and what it must keep true. Two to five plain sentences, no headings or lists. Say why the file is as it is, not a line-by-line summary.`,
     "If it isn't source code (a binary, media, generated output, a data or lookup table, a document), don't write a card: answer `SKIP: <why, in a few words>` and nothing else.",
@@ -76,17 +76,48 @@ export function cardPrompt({ path, text, imports = [], importers = [], commits =
     ...(importers.length ? ['', `## What imports it`, importers.map((p) => `- ${p}`).join('\n')] : []),
     ...(commits.trim() ? ['', '## Its last commits', commits.trim()] : []),
     ...(diff.trim() ? ['', '## Its uncommitted or last change', '```diff', clip(diff.trim(), DIFF_CHARS), '```'] : []),
+    ...(rules.length ? decisionAsk(rules) : []),
   ].join('\n');
 }
 
-/** The reply as the card writer reads it: { card } to write, { skip } when it isn't code, or null. */
-export function readCardReply(text) {
-  const reply = String(text ?? '').trim().replace(/^```\w*\n?|\n?```$/g, '').trim();
+/**
+ * TOK-2: the decision this change owes, drafted with the card from the same diff and commits, so the agent
+ * that made the change isn't held to write it. Only what the change itself shows is drafted: a rule the
+ * change keeps. A rule it breaks is the agent's to explain, so an override is never drafted, and nor is a
+ * guess.
+ */
+function decisionAsk(rules) {
+  return [
+    '',
+    '## The rules this file is under, which its change owes a decision on',
+    ...rules.map((r) => `- ${r.id}: ${r.text}`),
+    '',
+    'After the card, on its own last line, say which rule the change keeps and why, from what the diff and the commits show: `DECISION SERVES <rule id>: <why, one sentence>`.',
+    "If the change breaks one of these rules, or the diff and commits don't show why it was made, answer `DECISION UNSURE` instead: the agent that made it is asked.",
+  ];
+}
+
+/**
+ * The reply as the card writer reads it: { card } to write, { skip } when it isn't code, or null. With
+ * `rules`, a last `DECISION SERVES <id>: <why>` line adds { decision: { serves, text } } when the id is one
+ * of them; `DECISION UNSURE`, an unknown id or no line leaves the decision to the agent.
+ */
+export function readCardReply(text, rules = []) {
+  let reply = String(text ?? '').trim().replace(/^```\w*\n?|\n?```$/g, '').trim();
   if (!reply) return null;
   const skip = /^SKIP:?\s*(.*)$/is.exec(reply);
   if (skip) return { skip: skip[1].trim() || "it isn't code" };
+  let decision = null;
+  const line = /\n?\s*DECISION\s+(SERVES\s+(\S+?):?\s+(.+)|UNSURE.*)\s*$/i.exec(reply);
+  if (line) {
+    reply = reply.slice(0, line.index).trim();
+    const serves = line[2];
+    const why = line[3]?.replace(/\s+/g, ' ').trim();
+    if (serves && why && why.length >= 10 && rules.some((r) => r.id === serves)) decision = { serves, text: why };
+  }
   const card = reply.replace(/\s+/g, ' ').trim();
-  return card.length >= 20 ? { card } : null;
+  if (card.length < 20) return null;
+  return decision ? { card, decision } : { card };
 }
 
 /** After a request fails, the card writer waits this long before the next. */

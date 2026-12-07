@@ -92,9 +92,21 @@ export function resolveGraphDir(root: string): string | undefined {
   return undefined;
 }
 
-/** Repository-relative, forward-slash path. Paths outside the repository stay absolute. */
+/**
+ * Repository-relative, forward-slash path. Paths outside the repository stay absolute. A relative path is
+ * taken from `cwd`, except when it is already relative to the root: a tool can name a file from the
+ * project root while the session's directory is a folder below it, and joining the two doubles the folder
+ * (`apps/web/src/a/apps/web/src/a/File.tsx`). A path that exists from the root, or that starts with the
+ * folder `cwd` is in, is taken from the root.
+ */
 export function toRepoRelative(root: string, p: string, cwd?: string): string {
-  const abs = isAbsolute(p) ? p : resolve(cwd ?? root, p);
+  let abs = isAbsolute(p) ? p : resolve(cwd ?? root, p);
+  if (!isAbsolute(p) && cwd && resolve(cwd) !== resolve(root) && !existsSync(abs)) {
+    const fromRoot = resolve(root, p);
+    const here = relative(root, resolve(cwd)).split(sep).join('/');
+    const written = p.replace(/^\.\//, '');
+    if (existsSync(fromRoot) || (here && !here.startsWith('..') && (written === here || written.startsWith(`${here}/`)))) abs = fromRoot;
+  }
   const rel = relative(root, abs);
   if (rel.startsWith('..') || isAbsolute(rel)) return abs.split(sep).join('/');
   return rel.split(sep).join('/');

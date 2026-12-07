@@ -1,5 +1,6 @@
 import { releaseWriter } from '../cards/writer.js';
 import { createHash } from 'node:crypto';
+import picomatch from 'picomatch';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { isPersonsGraphAct } from '../cli/person-acts.js';
 import { join, resolve } from 'node:path';
@@ -13,7 +14,8 @@ import { computeCoverage } from '../observe/coverage.js';
 import { envelope, isEditMode, type AccessMode, type CardPayload, type CompactPayload, type HistoryPayload, type SessionPayload, type SlicePayload, type Touch } from '../observe/event.js';
 import { parseShell } from '../observe/shell.js';
 import { ancestorPids } from '../observe/session.js';
-import { ObservationStore, SessionState } from '../observe/store.js';
+import { ObservationStore, SessionState, firstReport, type CostKey } from '../observe/store.js';
+import { estimateTokens } from '../util/tokens.js';
 import { Recorder } from '../record/recorder.js';
 import { currentBranch, gitPerson } from '../util/git.js';
 import { toAbsolute, toRepoRelative } from '../util/paths.js';
@@ -54,7 +56,12 @@ export interface HookInput {
   prompt?: string;
 }
 
-export interface HookOutput { stdout?: string; exitCode: number }
+export interface HookOutput {
+  stdout?: string;
+  exitCode: number;
+  /** For the person, not the agent: what Context Graph couldn't do, said once per session. */
+  stderr?: string;
+}
 
 export interface TouchLike { path: string; mode: AccessMode; range?: [number, number]; unparsed?: boolean }
 export interface EditTarget { path: string; range?: [number, number] }
@@ -100,16 +107,30 @@ export interface HarnessProfile {
  * where this ctx actually is when `ctx` isn't on the PATH, as with a plugin install.
  */
 export async function runHook(input: HookInput, profile: HarnessProfile): Promise<HookOutput> {
-  const out = await handleHook(input, profile);
-  return out.stdout ? { ...out, stdout: localiseCommands(out.stdout) } : out;
+  const notes: string[] = [];
+  const side: { store?: ObservationStore } = {};
+  const out = await handleHook(input, profile, notes, side);
+  const done = out.stdout ? { ...out, stdout: localiseCommands(out.stdout) } : out;
+  // TOK-5: every token a hook puts in an agent's context is counted here, where every message leaves.
+  if (done.stdout) {
+    const key = INJECT_KEY[input.hook_event_name];
+    if (key) side.store?.count(key, estimateTokens(done.stdout));
+  }
+  return notes.length ? { ...done, stderr: notes.join('\n') + '\n' } : done;
 }
 
-async function handleHook(input: HookInput, profile: HarnessProfile): Promise<HookOutput> {
+async function handleHook(input: HookInput, profile: HarnessProfile, notes: string[], side: { store?: ObservationStore }): Promise<HookOutput> {
   const ctx = openRepo({ cwd: input.cwd });
   const root = ctx.root;
   const session = input.session_id || 'unknown';
+  // Lines in the graph files that don't parse are skipped, and said once per session, not on every call.
+  const unparsed = (ctx.graph?.loadFindings ?? []).filter((f) => f.rule === 'parse');
+  if (unparsed.length && firstReport(session, 'graph lines skipped')) {
+    notes.push(`ctx: ${unparsed.length === 1 ? 'a line' : `${unparsed.length} lines`} in the graph files can't be read and ${unparsed.length === 1 ? 'is' : 'are'} skipped until fixed or removed (ctx check lists them). First: ${unparsed[0]!.message}`);
+  }
   const meta = { session, who: `${gitPerson(root)}/${profile.agent}`, branch: currentBranch(root), harness: profile.id };
   const store = new ObservationStore(root, session);
+  side.store = store;
   // Each agent has its own context window, so its own state: what it has been shown, what it owes.
   const agent = input.agent_id || undefined;
   const state = new SessionState(root, session, agent);
@@ -127,6 +148,8 @@ async function handleHook(input: HookInput, profile: HarnessProfile): Promise<Ho
     readFile: (p) => readRepoFile(root, p),
   };
   const isShell = (tool: string): boolean => tool === 'Bash' || tool === 'exec_command' || tool === 'shell';
+  // Tool state (.ctx/, a tool adapter's bookkeeping, `[paths] ignore`): observed, never sliced, gated or owed.
+  const ignored = picomatch(ctx.config.ignore, { dot: true });
   // Follow the shell: a harness that resets the directory says so in the tool result; one that keeps it is tracked through cd.
   const followShell = (command: string, response: unknown): void => {
     const said = /Shell cwd was reset to (\S+)/.exec(typeof response === 'string' ? response : JSON.stringify(response ?? ''));
@@ -172,12 +195,13 @@ async function handleHook(input: HookInput, profile: HarnessProfile): Promise<Ho
    * edited files that carry rules, and cards for edited files, each as configured. Returns the block, or
    * undefined to let the agent finish.
    */
-  const turnEnd = (s: SessionState): HookOutput | undefined => {
+  const turnEnd = (s: SessionState, handback: boolean): HookOutput | undefined => {
     if (!injecting || !ctx.graph) return undefined;
     const recorder = new Recorder(ctx.graph, s, root);
     recorder.dropProvisional();
     const cards = ctx.config.enforce.cards;
-    if (!ctx.config.demand) {
+    const demand = ctx.config.demand;
+    if (demand === 'off') {
       // Demand off: the gap is recorded and visible in the view, but the turn is never held open.
       for (const p of recorder.pending()) store.append(envelope('finding', meta, { rule: 'no-decision', message: `${p.path} edited under ${p.constraints.length} rule(s) with no decision recorded`, path: p.path }));
       s.data.pending = {};
@@ -188,7 +212,11 @@ async function handleHook(input: HookInput, profile: HarnessProfile): Promise<Ho
       s.data.cardsOwed = {};
       s.save();
     }
-    const verdict = recorder.stopDecision({ maxBlocks: ctx.config.maxBlocks, who: meta.who, branch: meta.branch, decisions: ctx.config.demand, cards: cards === 'block', ...(input.stop_hook_active !== undefined ? { stopHookActive: input.stop_hook_active } : {}) });
+    // TOK-2, TOK-3: in the background mode a turn end never holds for decisions. They stay owed, for the
+    // card writer to draft, and are asked once after a commit; a subagent is held once as it hands back.
+    const decisions = demand === 'block' || (demand === 'background' && handback);
+    const verdict = recorder.stopDecision({ maxBlocks: ctx.config.maxBlocks, who: meta.who, branch: meta.branch, decisions, cards: cards === 'block', background: demand === 'background', ...(input.stop_hook_active !== undefined ? { stopHookActive: input.stop_hook_active } : {}) });
+    if (verdict.block) store.count('step:block');
     for (const d of verdict.gaveUp) {
       store.append(envelope('decision', meta, d));
       store.append(envelope('finding', meta, { rule: 'no-decision', message: `${d.node}: ${d.text}`, path: d.node }));
@@ -235,7 +263,7 @@ async function handleHook(input: HookInput, profile: HarnessProfile): Promise<Ho
     const kind = event === 'SubagentStart' ? 'subagent-start' : 'subagent-stop';
     // A subagent owes its own decisions and cards before it hands back, like the main session at Stop.
     if (kind === 'subagent-stop' && agent) {
-      const verdict = turnEnd(state);
+      const verdict = turnEnd(state, true);
       if (verdict) return verdict;
     }
     const payload: SessionPayload = { kind, cwd: input.cwd, arm: state.data.arm };
@@ -280,12 +308,15 @@ async function handleHook(input: HookInput, profile: HarnessProfile): Promise<Ho
     // A decision owed from an earlier edit is asked for here, on the next tool call, where it costs a few
     // tokens and no interruption. The turn-end block only fires for a turn that ends without one.
     const agentCards = ctx.config.enforce.cards === 'block' || ctx.config.enforce.cards === 'nudge';
-    const owed = ctx.config.demand || agentCards ? recorder.nudge({ cards: agentCards }) : undefined;
+    // In the background mode the decisions are asked only after a commit, once: the card writer drafts the rest.
+    const askDecisions = ctx.config.demand === 'block' || (ctx.config.demand === 'background' && state.data.askAfterCommit === true);
+    const owed = askDecisions || agentCards ? recorder.nudge({ cards: agentCards, decisions: askDecisions, background: ctx.config.demand === 'background' }) : undefined;
     if (owed) slices.push(owed);
+    if (state.data.askAfterCommit) { state.data.askAfterCommit = false; state.save(); }
 
     const intent = intentOf(ti);
     const announced = new Set(state.data.modulesAnnounced ?? []);
-    const targets = profile.preEditTargets(tool, ti, tc).slice(0, 3).filter((t) => !t.path.startsWith('/') && t.path !== '.');
+    const targets = profile.preEditTargets(tool, ti, tc).slice(0, 3).filter((t) => !t.path.startsWith('/') && t.path !== '.' && !ignored(t.path));
 
     // Read before edit: an edit tool call whose file (and, on a miss, its dependencies) is not in this
     // agent's context and has no fresh card is refused, or noted, before it runs.
@@ -304,9 +335,12 @@ async function handleHook(input: HookInput, profile: HarnessProfile): Promise<Ho
         });
         const refusal = describeMissing(checks, rules.filter((r) => modeOf(r) === 'block'));
         if (refusal) {
+          store.count('step:refusal');
           for (const c of checks) for (const m of c.missing) store.append(envelope('finding', meta, { rule: m.rule, message: `refused edit of ${c.path}: ${m.path} ${m.why}`, path: c.path }));
           return { stdout: profile.formatPreToolUseDeny(refusal), exitCode: 0 };
         }
+        // TOK-5: a fresh card stood in for a full read this agent hadn't made.
+        for (const c of checks) if (c.byCard) store.count('saved:read', estimateTokens(readRepoFile(root, c.path) ?? ''));
         const note = describeMissing(checks, rules.filter((r) => modeOf(r) === 'nudge'));
         if (note) slices.push(note);
         for (const c of checks) {
@@ -339,46 +373,29 @@ async function handleHook(input: HookInput, profile: HarnessProfile): Promise<Ho
       if (s) { recorder.notePending(s.walk, input.tool_use_id, { provisional: true }); if (s.walk.chain[0]) announced.add(s.walk.chain[0]); }
     }
     if (JSON.stringify(shown) !== JSON.stringify(state.data.slicesShown ?? {})) { state.data.slicesShown = shown; state.save(); }
-    // The decision history: the first time this session reads a file that carries decisions, say what was
-    // decided there and why, before its text is in context. A wrong model is built by reading, not writing,
-    // so this is the read-time half of the pair. Silent for a file with no decisions, once per file.
-    const answered = new Set(state.data.filesAnnounced ?? []);
-    let histories = 0;
-    for (const path of profile.preReadTargets(tool, ti, tc)) {
-      if (histories >= 2) break;
-      if (path.startsWith('/') || path === '.' || answered.has(path)) continue;
-      if (slices.some((t) => t.startsWith(`edit ${g.aliasFor(path) ?? path}`))) continue;
-      answered.add(path);
-      // What the file is for comes first (its card, and what code-kit knows of it), then what was decided in it.
-      const exempt = exemptFromCards(path, ctx.config.cardsExclude);
-      const state_ = cardState(g, root, path);
-      const card = exempt ? undefined : renderFileCard(path, state_, factsFor(root, path).lines);
-      const h = renderHistory(g, path, { root });
-      const noCard = !exempt && !state_.card && state_.hash !== undefined && ctx.config.enforce.readBeforeEdit !== 'off'
-        ? `file ${path}\n  no card yet: read it in full (no offset or limit) before editing it, and write its card after.`
-        : undefined;
-      const text = [card?.text ?? noCard, h?.text].filter(Boolean).join('\n');
-      if (!text) continue;
-      histories++;
-      slices.push(text);
-      if (h) {
-        const payload: HistoryPayload = { path: h.path, decisions: h.decisions, tokens: h.tokens, rendered: h.text };
-        const env = envelope('history', meta, payload);
-        store.append(env);
-        notifyOverlay(ctx, env);
-      }
-    }
-    if (answered.size !== (state.data.filesAnnounced ?? []).length) { state.data.filesAnnounced = [...answered]; state.save(); }
-
-    // The module card: the first time this session reads or greps under a module, say what governs it,
-    // before a line of its code is in context. Once per module per session, at most two per call.
+    // TOK-4: the first time this agent reads or greps under a module, the briefing it would get from hydrate
+    // arrives on its own, in place of the module card: the slice, callers with the lines that use the file,
+    // the rules with their decisions. Once per module per agent, at most one per call. With it off, the
+    // smaller module card comes instead.
+    const hydrated = new Set<string>();
     let cards = 0;
     for (const t of profile.touches(tool, ti, tc)) {
-      if (cards >= 2) break;
-      if (!(t.mode === 'full' || t.mode === 'range' || t.mode === 'grep' || t.mode === 'name') || t.path.startsWith('/')) continue;
+      if (cards >= (ctx.config.hydrateOnTouch ? 1 : 2)) break;
+      if (!(t.mode === 'full' || t.mode === 'range' || t.mode === 'grep' || t.mode === 'name') || t.path.startsWith('/') || ignored(t.path)) continue;
       const w = walk(g, walkablePath(root, t.path), { maxDecisions: ctx.config.maxDecisions });
       const mod = w.chain[0];
       if (!mod || announced.has(mod)) continue;
+      if (ctx.config.hydrateOnTouch) {
+        const isFile = t.mode === 'full' || t.mode === 'range';
+        try {
+          const h = await hydrate(ctx, isFile ? t.path : mod, { budget: ctx.config.hydrateTouchBudget, maxFiles: 3, session, who: meta.who, branch: meta.branch, harness: meta.harness, cwd: input.cwd });
+          announced.add(mod);
+          cards++;
+          slices.push(h.text);
+          for (const f of h.files) hydrated.add(f);
+          continue;
+        } catch { /* a scope hydrate can't resolve falls back to the module card */ }
+      }
       const card = renderCard(g, w, { maxTokens: Math.min(200, ctx.config.maxTokens) });
       if (!card) continue;
       announced.add(mod);
@@ -389,6 +406,45 @@ async function handleHook(input: HookInput, profile: HarnessProfile): Promise<Ho
       store.append(env);
       notifyOverlay(ctx, env);
     }
+
+    // The decision history: the first time this session reads a file that carries decisions, say what was
+    // decided there and why, before its text is in context. A wrong model is built by reading, not writing,
+    // so this is the read-time half of the pair. Silent for a file with no decisions, once per file, and
+    // for a file the briefing above already covered.
+    const answered = new Set(state.data.filesAnnounced ?? []);
+    let histories = 0;
+    for (const path of profile.preReadTargets(tool, ti, tc)) {
+      if (histories >= 2) break;
+      if (path.startsWith('/') || path === '.' || answered.has(path) || ignored(path)) continue;
+      if (slices.some((t) => t.startsWith(`edit ${g.aliasFor(path) ?? path}`))) continue;
+      answered.add(path);
+      // What the file is for comes first (its card, and what code-kit knows of it), then what was decided in it.
+      const exempt = exemptFromCards(path, ctx.config.cardsExclude);
+      const state_ = cardState(g, root, path);
+      const card = exempt ? undefined : renderFileCard(path, state_, factsFor(root, path).lines);
+      const h = renderHistory(g, path, { root });
+      const gated = ctx.config.enforce.readBeforeEdit !== 'off';
+      const noCard = !exempt && !state_.card && state_.hash !== undefined && gated
+        ? `file ${path}\n  no card yet: read it in full (no offset or limit) before editing it, and write its card after.`
+        : undefined;
+      // TOK-1: a fresh card is enough to edit the file on, so the read need only cover the lines in hand.
+      const stands = card && state_.fresh && gated ? '  fresh: this card and the slice before an edit are enough to edit it on; read only the lines you need' : undefined;
+      // A briefing above already carried this file's card and decisions; only what to do about reading it is new.
+      const text = hydrated.has(path)
+        ? (noCard ?? (stands ? `file ${path}\n${stands}` : ''))
+        : [card?.text ?? noCard, stands, h?.text].filter(Boolean).join('\n');
+      if (!text) continue;
+      histories++;
+      slices.push(text);
+      if (h && !hydrated.has(path)) {
+        const payload: HistoryPayload = { path: h.path, decisions: h.decisions, tokens: h.tokens, rendered: h.text };
+        const env = envelope('history', meta, payload);
+        store.append(env);
+        notifyOverlay(ctx, env);
+      }
+    }
+    if (answered.size !== (state.data.filesAnnounced ?? []).length) { state.data.filesAnnounced = [...answered]; state.save(); }
+
     if (announced.size !== (state.data.modulesAnnounced ?? []).length) { state.data.modulesAnnounced = [...announced]; state.save(); }
     if (!slices.length) return { exitCode: 0 };
     return { stdout: profile.formatPreToolUse(slices.join('\n\n')), exitCode: 0 };
@@ -404,6 +460,10 @@ async function handleHook(input: HookInput, profile: HarnessProfile): Promise<Ho
     const early = input.tool_use_id !== undefined && (state.data.readsRecorded ?? []).includes(input.tool_use_id);
     const emitted = emitTouches(early && !failed ? all.filter((t) => !READ_MODES.has(t.mode)) : all, tool, failed, input.tool_use_id);
     if (isShell(tool)) followShell(String(ti.command ?? ''), input.tool_response);
+    // TOK-3: a commit is where the branch's owed decisions are asked for in the background mode, once.
+    if (ctx.graph && !failed && isShell(tool) && ctx.config.demand === 'background' && GIT_COMMIT.test(String(ti.command ?? '')) && !commandFailed(input.tool_response)) {
+      if (new Recorder(ctx.graph, state, root).pending().length) { state.data.askAfterCommit = true; state.save(); }
+    }
     if (ctx.graph) {
       // Edits noted before the call are real only if it completed; a failed call edited nothing.
       const r = new Recorder(ctx.graph, state, root);
@@ -415,7 +475,7 @@ async function handleHook(input: HookInput, profile: HarnessProfile): Promise<Ho
       store.append(envelope('finding', meta, { rule: 'test-failed', message: `test command failed: ${String(ti.command ?? '').slice(0, 160)}` }));
     }
     if (failed || !ctx.graph) return { exitCode: 0 };
-    const edits = emitted.filter((t) => isEditMode(t.mode) && !t.path.startsWith('/') && t.path !== '.');
+    const edits = emitted.filter((t) => isEditMode(t.mode) && !t.path.startsWith('/') && t.path !== '.' && !ignored(t.path));
     if (!edits.length) return { exitCode: 0 };
     // Coverage is this agent's: its own reads are in context, anyone else's are delegated.
     const events = asSeenBy(store.readAll(), agent);
@@ -439,7 +499,7 @@ async function handleHook(input: HookInput, profile: HarnessProfile): Promise<Ho
     return { exitCode: 0 };
   }
 
-  if (event === 'Stop') return turnEnd(state) ?? { exitCode: 0 };
+  if (event === 'Stop') return turnEnd(state, false) ?? { exitCode: 0 };
 
   if (event === 'UserPromptSubmit') {
     if (!injecting || !ctx.graph || !ctx.config.hydrateOnPrompt) return { exitCode: 0 };
@@ -468,6 +528,14 @@ async function handleHook(input: HookInput, profile: HarnessProfile): Promise<Ho
 // ---- shared helpers -----------------------------------------------------------------
 
 const READ_MODES: ReadonlySet<AccessMode> = new Set(['full', 'range', 'grep', 'name']);
+
+/** Which cost counter a hook's output adds to, by event. A block at a turn end is counted as a step too. */
+const INJECT_KEY: Record<string, CostKey | undefined> = {
+  SessionStart: 'inject:session', PreToolUse: 'inject:tool', UserPromptSubmit: 'inject:prompt', Stop: 'inject:stop', SubagentStop: 'inject:stop',
+};
+
+/** A shell command that commits (`git commit`, `git -C dir commit`), not one that only mentions it. */
+const GIT_COMMIT = /(^|[;&|(]\s*)git(\s+-C\s+\S+)?\s+commit\b/m;
 
 /** The session's events as one agent's context sees them: its own reads direct, everyone else's delegated. */
 function asSeenBy(events: Envelope[], agent: string | undefined): Envelope[] {
@@ -571,10 +639,18 @@ export function promptScopes(ctx: RepoContext, prompt: string, cwd: string): str
 function loopText(ctx: RepoContext): string {
   const e = ctx.config.enforce;
   const parts: string[] = [];
-  if (e.readBeforeEdit !== 'off') parts.push(`Before you edit a file, it must be understood: either it has a fresh card (shown when you first read it), or you read it in full (no offset or limit)${e.dependencies !== 'off' ? ', along with the files it imports (or their cards), and, when your edit changes what it exports, the files that import it' : ''}. ${e.readBeforeEdit === 'block' ? 'An edit without that is refused, with the list of what to read.' : 'An edit without that gets a note.'}`);
+  if (e.readBeforeEdit !== 'off') parts.push(`Before you edit a file, it must be understood: a fresh card (shown when you first read it) with the slice before the edit is enough, so read only the lines you need; without one, read the file in full (no offset or limit)${e.dependencies !== 'off' ? ', and when your edit changes what it exports, the files that import it (or their cards)' : ''}. A file you've already edited this session counts as read. ${e.readBeforeEdit === 'block' ? 'An edit without that is refused, with the list of what to read.' : 'An edit without that gets a note.'}`);
   if (e.cards === 'background') parts.push("You don't write cards: Context Graph's card writer writes each edited file's card in the background once your edit settles, from the file, its diff and its commit messages. Say why in your commit messages; that's what the card will carry.");
   else if (e.cards !== 'off') parts.push(`After editing a file, write or update its card while it is in your context (MCP tool: card; shell: ctx card <path> --text "..."): what the file is for, what it relies on, who relies on it, and what it must keep true.${e.cards === 'block' ? ' The turn will not end with a card owed.' : ''}`);
   return parts.join(' ');
+}
+
+/** What is asked of an agent for the decisions its edits owe, in the configured mode. */
+function demandText(ctx: RepoContext): string {
+  const d = ctx.config.demand;
+  if (d === 'off') return '';
+  if (d === 'block') return 'When a turn ends with edited files that carry constraints, you will be asked to record one decision per file (MCP tool: record; shell: ctx record).';
+  return "Decisions for edited files that carry rules are drafted in the background from your diff and commit messages, so say why in your commits. Record one yourself (MCP tool: record; shell: ctx record) when you deliberately break a rule; anything the drafter can't tell is asked once, after a commit.";
 }
 
 /** Plain text added to the session at start (design spec §15.1). Small: aliases, modules, how to record. */
@@ -586,7 +662,7 @@ export function sessionContext(ctx: RepoContext, injecting: boolean, afterCompac
   const lines: string[] = [];
   lines.push(
     injecting
-      ? `Context Graph ${ctxVersion()} is active for this repository${afterCompact ? ' (context was compacted; slices will re-arrive at each edit, and files must be read again before editing)' : ''}. ${loopText(ctx)} A context slice is injected before each file edit made with the edit tools. Before editing a file through the shell, run: ctx slice <path>. Before working on a file, module, or task you have not read this session, call the MCP tool hydrate (shell: ctx hydrate <scope>): it returns the slice, the callers with the lines that use the file, the rules with their decision history, and what this session already holds, in one bounded briefing. When a turn ends with edited files that carry constraints, you will be asked to record one decision per file (MCP tool: record; shell: ctx record).`
+      ? `Context Graph ${ctxVersion()} is active for this repository${afterCompact ? ' (context was compacted; slices will re-arrive at each edit, and files must be read again before editing)' : ''}. ${loopText(ctx)} A context slice is injected before each file edit made with the edit tools. Before editing a file through the shell, run: ctx slice <path>. ${ctx.config.hydrateOnTouch ? 'The first time you read under a module, its briefing (the slice, callers with the lines that use the file, the rules with their decisions) arrives on its own; for a task that spans modules, call the MCP tool hydrate (shell: ctx hydrate <scope>).' : 'Before working on a file, module, or task you have not read this session, call the MCP tool hydrate (shell: ctx hydrate <scope>): it returns the slice, the callers with the lines that use the file, the rules with their decision history, and what this session already holds, in one bounded briefing.'} ${demandText(ctx)}`
       : 'Context Graph: observe-only for this session. Reads and edits are recorded; nothing is injected and no decisions are demanded.',
   );
   for (const a of toolAdapters(ctx.root)) { const note = a.sessionNote?.(ctx.root); if (note) lines.push(note); }

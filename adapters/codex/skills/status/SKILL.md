@@ -13,6 +13,7 @@ ctx check         # the graph is valid
 ctx cards         # files with current, stale and missing cards
 ctx coverage      # the last session: each edit, whether its slice arrived, callers in context
 ctx pending       # decisions the last session still owes
+ctx status        # what Context Graph cost the last session in tokens, against the reads it saved
 ```
 
 ## Report
@@ -29,7 +30,8 @@ Lead with the answer, in a few lines:
 4. **The last session:**
    - edits made with no slice;
    - edits made with none of the file's callers in context;
-   - anything still owed.
+   - anything still owed;
+   - what Context Graph cost it against what it saved (`status`): say the net in one line, and if it cost more than it saved, which part (injections, refusals, held turns) is the most.
 
 Then one line on what to do next. Usually that's the `next` skill, which picks it for you.
 

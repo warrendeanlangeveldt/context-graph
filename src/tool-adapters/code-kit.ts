@@ -60,6 +60,8 @@ export function traceFile(root: string, path: string): Trace | null {
 export const codeKitAdapter: ToolAdapter = {
   name: 'code-kit',
   detect: (root) => existsSync(join(root, '.claude', 'code-kit.json')),
+  // A lane's spec-check tables, reports and approvals: code-kit's bookkeeping, not code to explain.
+  statePaths: () => ['.claude/state/**'],
   fileFacts(root, path): FileFacts | undefined {
     const t = traceFile(root, path);
     if (!t) return undefined;

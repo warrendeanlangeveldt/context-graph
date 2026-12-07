@@ -31,7 +31,7 @@ max_decisions = 4
 
 [record]
 max_blocks = 2
-demand = true             # false: record the gap as a finding instead of holding the turn open
+demand = "background"     # drafted by the card writer, asked once after a commit; "block" holds the turn; "off" records a finding
 
 [observe]
 shell_parsing = true
